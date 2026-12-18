@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
@@ -45,7 +46,7 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
         val outcome=if(list.size==2 && list.all{it.complete}) result(list[0],list[1]) else null
         return Scorecard(id,(m["revision"] as Number).toLong(),m["status"] as String,list,outcome,m["status"]=="COMPLETED")
     }
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun scorecard(org:UUID,id:UUID,p:SessionPrincipal):Scorecard {
         role(org,p);return card(id,match(org,id))
     }
@@ -58,7 +59,7 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
     }
     private fun retry(id:UUID,m:Map<String,Any>,event:UUID,kind:String,body:Any):Receipt? {
         val row=db.queryForList("SELECT revision,kind,request::text AS request FROM scoring_events WHERE match_id=? AND event_id=?",id,event).firstOrNull()?:return null
-        if(row["kind"]!=kind || json.readTree(row["request"] as String)!=json.valueToTree<com.fasterxml.jackson.databind.JsonNode>(body)) conflict()
+        if(row["kind"]!=kind || json.readTree(row["request"] as String)!=json.readTree(json.writeValueAsString(body))) conflict()
         return Receipt(event,(row["revision"] as Number).toLong(),card(id,m))
     }
     private fun checkRevision(m:Map<String,Any>,expected:Long) {

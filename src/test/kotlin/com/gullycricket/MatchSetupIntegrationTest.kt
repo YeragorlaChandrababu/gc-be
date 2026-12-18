@@ -2,6 +2,7 @@ package com.gullycricket
 
 import com.gullycricket.competition.*
 import com.gullycricket.cricket.*
+import com.gullycricket.scoring.*
 import com.gullycricket.identity.AuthService
 import com.gullycricket.identity.SessionPrincipal
 import com.gullycricket.identity.Tokens
@@ -30,6 +31,7 @@ class MatchSetupIntegrationTest {
     @Autowired lateinit var auth:AuthService
     @Autowired lateinit var cricket:CricketService
     @Autowired lateinit var matches:MatchService
+    @Autowired lateinit var scoring:ScoringService
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")
@@ -87,5 +89,51 @@ class MatchSetupIntegrationTest {
         matches.cancel(org,id,owner,CancelInput("Weather"))
         assertEquals("CANCELLED",matches.details(org,id,owner)["status"])
         assertNotNull(matches.schedule(org,owner,b).id)
+    }
+    @Test fun scoringJournalRetryUndoAndFinalResult() {
+        val owner=account();val scorer=account()
+        val org=cricket.createOrganization(owner,OrganizationInput("Scoring Club",OrganizationKind.CLUB)).id
+        join(org,owner,scorer)
+        val home=cricket.createTeam(org,owner,TeamInput("Home XI")).id
+        val away=cricket.createTeam(org,owner,TeamInput("Away XI")).id
+        val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
+        fun roster(team:UUID):List<UUID> = (1..2).map {
+            val id=cricket.createPlayer(org,owner,PlayerInput("Player $it")).id
+            cricket.addRoster(org,team,owner,RosterInput(id,it));id
+        }
+        val h=roster(home);val a=roster(away)
+        val start=Instant.parse("2027-01-02T09:00:00Z")
+        val id=matches.schedule(org,owner,MatchInput(home,away,venue,format=MatchFormat.CUSTOM,overs=1,teamSize=2,scheduledStart=start,scheduledEnd=start.plusSeconds(3600))).id
+        matches.lineup(org,id,home,owner,LineupInput(h,captainId=h[0]))
+        matches.lineup(org,id,away,owner,LineupInput(a,captainId=a[0]))
+        matches.assignOfficial(org,id,owner,OfficialInput(scorer.userId,OfficialRole.SCORER))
+        matches.ready(org,id,owner)
+        matches.toss(org,id,owner,TossInput(home,TossDecision.BAT))
+        val rev=scoring.scorecard(org,id,owner).revision
+        val opening=StartInnings(UUID.randomUUID(),rev,h[0],h[1])
+        denied(HttpStatus.FORBIDDEN){scoring.start(org,id,owner,opening)}
+        var receipt=scoring.start(org,id,scorer,opening)
+        val command=RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(a[0],runs=4,boundary=true))
+        receipt=scoring.record(org,id,scorer,command)
+        assertEquals(4,receipt.scorecard.innings[0].runs)
+        assertEquals(receipt.acceptedRevision,scoring.record(org,id,scorer,command).acceptedRevision)
+        denied(HttpStatus.CONFLICT){scoring.record(org,id,scorer,command.copy(eventId=UUID.randomUUID()))}
+        denied(HttpStatus.CONFLICT){scoring.record(org,id,scorer,command.copy(delivery=Delivery(a[0])))}
+        receipt=scoring.undo(org,id,scorer,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision,"Incorrect boundary"))
+        assertEquals(0,receipt.scorecard.innings[0].runs)
+        receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(a[0],runs=1)))
+        repeat(5){receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(a[0])))}
+        assertEquals("INNINGS_BREAK",receipt.scorecard.status)
+        receipt=scoring.start(org,id,scorer,StartInnings(UUID.randomUUID(),receipt.acceptedRevision,a[0],a[1]))
+        assertEquals(2,receipt.scorecard.innings[1].target)
+        receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(h[0],runs=2)))
+        assertEquals("AWAITING_RESULT_APPROVAL",receipt.scorecard.status)
+        assertEquals(away,receipt.scorecard.result?.winnerTeamId)
+        denied(HttpStatus.FORBIDDEN){scoring.approve(org,id,scorer,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))}
+        receipt=scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
+        assertTrue(receipt.scorecard.finalized)
+        denied(HttpStatus.CONFLICT){scoring.undo(org,id,scorer,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision,"Too late"))}
+        assertEquals(12,scoring.events(org,id,owner,0,100).size)
+        assertEquals(1L,db.queryForObject("SELECT count(*) FROM match_results WHERE match_id=?",Long::class.java,id))
     }
 }
