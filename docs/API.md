@@ -15,3 +15,29 @@ All paths below are prefixed /api/v1. JSON request bodies; HTTPS required in pro
 | DELETE | /sessions/{id} | bearer; 204 |
 | DELETE | /sessions | bearer; 204 |
 Token response: accessToken,refreshToken,expiresIn (seconds),tokenType. Errors include code for authentication failures and rate limiting (429). Validation uses Spring HTTP 400 responses. Treat 202 as generic; it does not confirm an account exists. OpenAPI definition and unified validation errors remain pending.
+
+## Organization cricket operations
+All require bearer authentication. Paths are relative to /api/v1. For lists, limit defaults to 50 (1–100), offset defaults to 0 (0–100000).
+| Method | Path | Body or scope |
+|---|---|---|
+| POST | /organizations | name,kind,description; creates owner |
+| GET | /organizations | caller's organizations |
+| GET | /organizations/{org}/members | member |
+| POST | /organizations/{org}/invitations | userId,role; admin/owner; owner only for ADMIN |
+| GET | /organization-invitations | own pending invitations |
+| POST | /organization-invitations/{id}/decision | accept boolean; intended recipient |
+| PUT | /organizations/{org}/members/{user}/role | role; owner only |
+| POST | /organizations/{org}/transfer-owner | userId; active member, owner only |
+| POST | /organizations/{org}/players | displayName,battingStyle,bowlingStyle,playingRole |
+| GET | /organizations/{org}/players | member |
+| POST | /organizations/{org}/players/{player}/claims | member requests own claim |
+| GET | /organizations/{org}/player-claims | own claims or admin review queue |
+| POST | /organizations/{org}/player-claims/{id}/review | approve,note; different admin or owner |
+| POST | /organizations/{org}/teams | name,description |
+| GET | /organizations/{org}/teams | member |
+| POST | /organizations/{org}/teams/{team}/roster | playerId,jerseyNumber optional |
+| GET | /organizations/{org}/teams/{team}/roster | member; includes history |
+| DELETE | /organizations/{org}/teams/{team}/roster/{id} | close active membership |
+| POST | /organizations/{org}/venues | name,address,surface |
+| GET | /organizations/{org}/venues | member |
+Creation endpoints return 201 with id. Decisions and role changes return 204. Unauthorized cross-organization resources return 404; insufficient role 403; conflicting state 409. Enum values in CricketModels.kt. Team, player and venue creation requires admin or owner.

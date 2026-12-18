@@ -12,3 +12,5 @@
 Phase 1 initial scaffold and identity schema are committed; runtime verification, CI and full deployment acceptance remain open.
 
 Batch 2: native registration, email verification, login, opaque rotating tokens, password recovery and session APIs committed. CI, SMTP delivery, MFA, authorization and production abuse controls remain to verify or implement.
+
+Batch 3: organization membership, invitations, ownership transfer, independent players, reviewed claims, teams, roster history and venues implemented; verification, delegated roles, shared identities, squads and scheduling remain open.

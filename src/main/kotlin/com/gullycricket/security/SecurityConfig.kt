@@ -41,6 +41,15 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.GET,"/api/v1/users/me","/api/v1/sessions").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/auth/logout").authenticated()
                     .requestMatchers(HttpMethod.DELETE,"/api/v1/sessions","/api/v1/sessions/*").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/organizations","/api/v1/organizations/*/members","/api/v1/organization-invitations",
+                        "/api/v1/organizations/*/players","/api/v1/organizations/*/player-claims","/api/v1/organizations/*/teams",
+                        "/api/v1/organizations/*/teams/*/roster","/api/v1/organizations/*/venues").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/organizations","/api/v1/organizations/*/invitations","/api/v1/organization-invitations/*/decision",
+                        "/api/v1/organizations/*/transfer-owner","/api/v1/organizations/*/players","/api/v1/organizations/*/players/*/claims",
+                        "/api/v1/organizations/*/player-claims/*/review","/api/v1/organizations/*/teams",
+                        "/api/v1/organizations/*/teams/*/roster","/api/v1/organizations/*/venues").authenticated()
+                    .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/members/*/role").authenticated()
+                    .requestMatchers(HttpMethod.DELETE,"/api/v1/organizations/*/teams/*/roster/*").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)

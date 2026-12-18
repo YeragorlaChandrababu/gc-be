@@ -1,0 +1,3 @@
+# Player identity
+Player UUID is independent from account UUID. An organization admin can create an unclaimed profile. Members can request to claim it, and a different admin or owner must review and record the reason. Only active verified accounts can be linked. A unique constraint prevents multiple player profiles being linked to one account; other pending claims on an approved player are rejected. Reviewers must verify identity outside the application before approval. No name-based automatic merging. Roster records preserve effective membership start and end timestamps.
+Cross-organization shared identity, evidence upload, formal duplicate review/merge, guardian-managed profiles and player privacy controls remain pending.
