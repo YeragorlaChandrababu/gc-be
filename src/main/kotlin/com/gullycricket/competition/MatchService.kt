@@ -164,7 +164,8 @@ class MatchService(private val db:JdbcTemplate) {
             val squad=side(m,team)
             if(rows.count{it["selection"]=="PLAYING"}!=size || rows.any{
                 val player=it["player_id"] as UUID
-                !eligible(org,team,player) || (squad!=null && !exists("SELECT player_id FROM squad_members WHERE organization_id=? AND squad_id=? AND player_id=?",org,squad,player))
+                val ineligible = !eligible(org,team,player)
+                ineligible || (squad!=null && !exists("SELECT player_id FROM squad_members WHERE organization_id=? AND squad_id=? AND player_id=?",org,squad,player))
             }) conflict()
         }
         if(!exists("SELECT o.user_id FROM match_officials o JOIN users u ON u.id=o.user_id WHERE o.match_id=? AND o.role='SCORER' AND u.status='ACTIVE'",id)) conflict()
