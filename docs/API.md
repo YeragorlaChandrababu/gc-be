@@ -97,3 +97,6 @@ Prefix /api/v1/organizations/{org}/tournaments. Bearer membership required, owne
 | POST | /{id}/advance | knockout only |
 | POST | /{id}/finish | league/group league only |
 See TOURNAMENT_MANAGEMENT.md for restrictions and tie handling.
+
+## Statistics and search
+Organization prefix /api/v1/organizations/{org}; membership required. GET /players/{id}/statistics and /teams/{id}/statistics optionally filter by format or tournament UUID. GET /players/{id}/match-history supports limit/offset. GET /leaderboards?metric=RUNS|WICKETS|FOURS|SIXES supports format,tournament,limit,offset. GET /search?q=... searches player and team names separately, with limit/offset for each list. Undefined ratios are null. Stats use completed approved matches, include all completed knockout replay attempts as career/tournament appearances, and exclude unfinished matches. Equal leaderboard metrics are not sporting tie-breaks.

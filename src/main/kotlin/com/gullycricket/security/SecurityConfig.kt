@@ -73,6 +73,8 @@ class SecurityConfig {
                         "/api/v1/organizations/*/tournaments/*/entries/*/review","/api/v1/organizations/*/tournaments/*/generate",
                         "/api/v1/organizations/*/tournaments/*/fixtures/*/schedule","/api/v1/organizations/*/tournaments/*/advance",
                         "/api/v1/organizations/*/tournaments/*/finish").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/players/*/statistics","/api/v1/organizations/*/players/*/match-history",
+                        "/api/v1/organizations/*/teams/*/statistics","/api/v1/organizations/*/leaderboards","/api/v1/organizations/*/search").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)
