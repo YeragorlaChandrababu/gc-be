@@ -1,0 +1,12 @@
+[Unit]
+Description=Gully Cricket isolated backup restoration check
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/gullycricket/gc-be
+Environment=GC_BACKUP_DIR=/var/backups/gullycricket
+ExecStart=/bin/bash /opt/gullycricket/gc-be/scripts/verify-latest-backup.sh
+UMask=0077
+TimeoutStartSec=60min

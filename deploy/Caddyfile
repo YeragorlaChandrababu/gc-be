@@ -1,0 +1,16 @@
+{$GC_DOMAIN} {
+    encode zstd gzip
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        -Server
+    }
+    @platform path /api/v1/* /ws/scores/*
+    handle @platform {
+        reverse_proxy api:8080
+    }
+    handle {
+        respond "Gully Cricket API" 404
+    }
+}

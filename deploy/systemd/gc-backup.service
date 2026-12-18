@@ -1,0 +1,13 @@
+[Unit]
+Description=Gully Cricket PostgreSQL backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/gullycricket/gc-be
+Environment=GC_BACKUP_DIR=/var/backups/gullycricket
+Environment=GC_BACKUP_RETENTION_DAYS=14
+ExecStart=/bin/bash /opt/gullycricket/gc-be/scripts/backup.sh
+UMask=0077
+TimeoutStartSec=45min

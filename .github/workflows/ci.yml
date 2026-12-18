@@ -19,3 +19,21 @@ jobs:
           gradle-version: '8.12.1'
       - run: gradle --no-daemon clean check bootJar
       - run: docker build -t gc-be:ci .
+      - name: Backup script syntax
+        run: bash -n scripts/backup.sh && bash -n scripts/verify-backup.sh && bash -n scripts/verify-latest-backup.sh
+      - name: Backup and restore smoke test
+        env:
+          DB_PASSWORD: ci-disposable-database-only
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --build
+          ready=0
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8080/actuator/health; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          export GC_BACKUP_DIR="$RUNNER_TEMP/gc-backups"
+          bash scripts/backup.sh
+          bash scripts/verify-latest-backup.sh

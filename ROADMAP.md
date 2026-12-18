@@ -34,3 +34,5 @@ Batch 8 follow-up: two-group league-to-knockout competition, cross-group semifin
 Batch 9: profile edits, theme preferences, password changes and private normalized account/player/team/venue photos. Public media consent and object storage remain open.
 
 Batch 9 adds transactional in-app notifications, user preferences, followed matches, own security activity and organization audit reports. Push notifications, account deletion/suspension workflow, global moderation and retention policies remain pending.
+
+Batch 15 production foundation: Caddy HTTPS compose overlay, SMTP configuration, atomic checksummed PostgreSQL backup scripts, daily systemd timer, weekly isolated restoration verification and deployment/recovery runbooks. Actual host installation, off-host encrypted backup, alerting, load/security checks remain pending.
