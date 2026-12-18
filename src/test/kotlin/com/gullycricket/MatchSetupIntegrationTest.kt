@@ -32,6 +32,7 @@ class MatchSetupIntegrationTest {
     @Autowired lateinit var cricket:CricketService
     @Autowired lateinit var matches:MatchService
     @Autowired lateinit var scoring:ScoringService
+    @Autowired lateinit var sync:SyncService
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")
@@ -110,6 +111,7 @@ class MatchSetupIntegrationTest {
         matches.ready(org,id,owner)
         matches.toss(org,id,owner,TossInput(home,TossDecision.BAT))
         val rev=scoring.scorecard(org,id,owner).revision
+        sync.acquire(org,id,scorer,LeaseRequest(rev))
         val opening=StartInnings(UUID.randomUUID(),rev,h[0],h[1])
         denied(HttpStatus.FORBIDDEN){scoring.start(org,id,owner,opening)}
         var receipt=scoring.start(org,id,scorer,opening)

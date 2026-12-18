@@ -36,7 +36,10 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
         val m=match(org,id)
         if(approval) {
             if(r=="MEMBER" && !official(id,p,"REFEREE") && !official(id,p,"UMPIRE")) forbidden()
-        } else if(!official(id,p,"SCORER")) forbidden()
+         } else {
+            if(!official(id,p,"SCORER")) forbidden()
+            if(db.query("SELECT l.session_id FROM scoring_device_leases l JOIN user_sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.match_id=? AND l.session_id=? AND s.user_id=? AND s.revoked_at IS NULL AND s.expires_at>now() AND u.status='ACTIVE'",{rs,_->rs.getObject(1)},id,p.sessionId,p.userId).isEmpty()) conflict()
+        }
         return m
     }
     private fun states(id:UUID):List<InningsState> = db.query("SELECT state::text FROM match_innings WHERE match_id=? ORDER BY number",
@@ -72,6 +75,7 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
             id,event,rev,state.number,kind,json.writeValueAsString(body),payload,p.userId,p.sessionId,reverses)
         db.update("INSERT INTO match_innings(match_id,number,state) VALUES (?,?,CAST(? AS jsonb)) ON CONFLICT(match_id,number) DO UPDATE SET state=excluded.state",id,state.number,payload)
         db.update("UPDATE matches SET status=?,revision=? WHERE id=?",status,rev,id)
+        db.update("INSERT INTO score_outbox(id,match_id,revision) VALUES (?,?,?)",UUID.randomUUID(),id,rev)
         if(m["status"]!=status)db.update("INSERT INTO match_status_history(id,match_id,actor_id,old_status,new_status,reason) VALUES (?,?,?,?,?,?)",UUID.randomUUID(),id,p.userId,m["status"],status,reason)
         db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,'MATCH',?)",UUID.randomUUID(),p.userId,"SCORING_"+kind,id)
         val updated=m.toMutableMap();updated["status"]=status;updated["revision"]=rev

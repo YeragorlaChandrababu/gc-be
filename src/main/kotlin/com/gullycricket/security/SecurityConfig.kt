@@ -61,6 +61,9 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/matches/*/scorecard","/api/v1/organizations/*/matches/*/events").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/organizations/*/matches/*/innings/start","/api/v1/organizations/*/matches/*/events",
                         "/api/v1/organizations/*/matches/*/events/undo","/api/v1/organizations/*/matches/*/result/approve").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/matches/*/scoring-device").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/organizations/*/matches/*/scoring-device","/api/v1/organizations/*/matches/*/events/batch").authenticated()
+                    .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/matches/*/visibility").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)
