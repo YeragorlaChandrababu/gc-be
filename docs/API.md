@@ -60,3 +60,16 @@ Prefix /api/v1/organizations/{org}; bearer authentication. Team roles: MANAGER, 
 | POST | /matches/{id}/toss | winnerTeamId,decision BAT or FIELD |
 | POST | /matches/{id}/cancel | reason |
 Dates use ISO-8601 UTC instants. Match format T5/T10/T20/ODI fixes overs; CUSTOM allows 1–50. This is limited-overs setup, not a full playing-conditions implementation. Scheduling currently supports FRIENDLY/PRACTICE. Matches lists paginated; squads limited to 100 pending full pagination. Scoring and result finalization not exposed.
+
+## Scoring (rules version 1)
+Prefix /api/v1/organizations/{org}/matches/{id}. All requests require bearer authentication. Assigned scorer alone records scoring operations; organization admin, owner, assigned referee or umpire can approve the result.
+| Method | Path | Body |
+|---|---|---|
+| GET | /scorecard | none |
+| GET | /events | after revision (default 0), limit (1–100) |
+| POST | /innings/start | eventId,expectedRevision,striker,nonStriker |
+| POST | /events | eventId,expectedRevision,delivery |
+| POST | /events/undo | eventId,expectedRevision,reason |
+| POST | /result/approve | eventId,expectedRevision |
+Delivery: bowler UUID, type LEGAL/WIDE/NO_BALL, runKind BAT/BYE/LEG_BYE/WIDE, runs excluding the automatic one-run wide/no-ball penalty, boundary boolean, optional dismissal/dismissed/nextBatter. Example delivery object: {"bowler":"<uuid>","type":"LEGAL","runKind":"BAT","runs":4,"boundary":true}.
+Each write returns eventId, acceptedRevision and current scorecard. Retrying exactly the same event ID and body returns the original accepted revision and latest scorecard. Different payload for an existing ID or stale revision returns 409. Events are append-only. Undo appends a compensating event for the latest un-reversed delivery in the current innings, not a mutation. Cannot undo first innings after second innings starts or undo a finalized match. See CRICKET_RULES.md for unsupported events. Result approval freezes scoring. No live streaming or batch upload yet.
