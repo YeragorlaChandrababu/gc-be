@@ -22,3 +22,5 @@ Batch 5: version-1 limited-overs scoring, immutable event storage, innings state
 Batch 6 initial: explicit scorer session lease, audited handover, atomic delivery batches, persistent scoring outbox and private-by-default match visibility. Public read and live broadcast transport, client queue and conflict review remain open.
 
 Batch 6: public aggregate scorecards, authenticated live score WebSocket and single-instance durable outbox dispatch implemented. Android queue, reconnect client, public streaming and end-to-end live transport testing remain pending.
+
+Batch 7: tournament configuration, entries, squad snapshots, round-robin/group league and seeded knockout fixtures, match scheduling, standings and NRR, replay history, manual advancement/finalization. Group-to-playoff qualification, no-result adjudication, DLS, awards and public tournament APIs remain pending.

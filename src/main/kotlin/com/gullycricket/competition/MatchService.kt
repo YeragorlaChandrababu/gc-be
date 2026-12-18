@@ -120,6 +120,9 @@ class MatchService(private val db:JdbcTemplate) {
         m["away_team_id"]->m["away_squad_id"] as UUID?
         else->missing()
     }
+    private fun tournamentEligible(matchId:UUID,team:UUID,player:UUID):Boolean =
+        !exists("SELECT match_id FROM tournament_fixture_matches WHERE match_id=?",matchId) ||
+        exists("SELECT p.player_id FROM tournament_fixture_matches f JOIN tournament_players p ON p.tournament_id=f.tournament_id WHERE f.match_id=? AND p.team_id=? AND p.player_id=?",matchId,team,player)
     @Transactional
     fun lineup(org:UUID,id:UUID,team:UUID,p:SessionPrincipal,b:LineupInput) {
         teamManage(org,team,p)
@@ -127,7 +130,7 @@ class MatchService(private val db:JdbcTemplate) {
         val all=b.playing+b.substitutes
         if(b.playing.size!=(m["team_size"] as Number).toInt() || all.size!=all.toSet().size || b.substitutes.size>20 ||
             b.captainId !in b.playing || (b.viceCaptainId!=null && b.viceCaptainId !in b.playing) || b.captainId==b.viceCaptainId) bad()
-        if(all.any{!eligible(org,team,it) || (squad!=null && !exists("SELECT player_id FROM squad_members WHERE organization_id=? AND squad_id=? AND player_id=?",org,squad,it))}) conflict()
+        if(all.any{!eligible(org,team,it) || !tournamentEligible(id,team,it) || (squad!=null && !exists("SELECT player_id FROM squad_members WHERE organization_id=? AND squad_id=? AND player_id=?",org,squad,it))}) conflict()
         if(all.any{exists("SELECT player_id FROM match_lineups WHERE match_id=? AND team_id<>? AND player_id=?",id,team,it)}) conflict()
         db.update("DELETE FROM match_lineups WHERE match_id=? AND team_id=?",id,team)
         all.forEach{player->db.update("INSERT INTO match_lineups(organization_id,match_id,team_id,player_id,selection,captain,vice_captain) VALUES (?,?,?,?,?,?,?)",
@@ -164,7 +167,7 @@ class MatchService(private val db:JdbcTemplate) {
             val squad=side(m,team)
             if(rows.count{it["selection"]=="PLAYING"}!=size || rows.any{
                 val player=it["player_id"] as UUID
-                val ineligible = !eligible(org,team,player)
+                val ineligible = !eligible(org,team,player) || !tournamentEligible(id,team,player)
                 ineligible || (squad!=null && !exists("SELECT player_id FROM squad_members WHERE organization_id=? AND squad_id=? AND player_id=?",org,squad,player))
             }) conflict()
         }

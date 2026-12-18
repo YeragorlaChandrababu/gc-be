@@ -1,0 +1,170 @@
+package com.gullycricket.tournament
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.gullycricket.competition.*
+import com.gullycricket.cricket.Created
+import com.gullycricket.identity.SessionPrincipal
+import com.gullycricket.scoring.InningsState
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
+
+@Service
+class TournamentService(private val db:JdbcTemplate,private val matches:MatchService,private val json:ObjectMapper) {
+    private fun missing():Nothing=throw ResponseStatusException(HttpStatus.NOT_FOUND,"TOURNAMENT_RESOURCE_NOT_FOUND")
+    private fun bad():Nothing=throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_TOURNAMENT_REQUEST")
+    private fun conflict():Nothing=throw ResponseStatusException(HttpStatus.CONFLICT,"TOURNAMENT_STATE_CONFLICT")
+    private fun forbidden():Nothing=throw ResponseStatusException(HttpStatus.FORBIDDEN,"TOURNAMENT_PERMISSION_REQUIRED")
+    private fun exists(sql:String,vararg args:Any?):Boolean=db.query(sql,{rs,_->rs.getObject(1)},*args).isNotEmpty()
+    private fun member(org:UUID,p:SessionPrincipal):String=db.query("SELECT role FROM organization_memberships WHERE organization_id=? AND user_id=?",{rs,_->rs.getString(1)},org,p.userId).firstOrNull()?:missing()
+    private fun lock(org:UUID,p:SessionPrincipal):String {
+        if(!exists("SELECT id FROM organizations WHERE id=? FOR UPDATE",org))missing()
+        return member(org,p)
+    }
+    private fun admin(org:UUID,p:SessionPrincipal) {if(lock(org,p)=="MEMBER")forbidden()}
+    private fun tournament(org:UUID,id:UUID):Map<String,Any> =
+        db.queryForList("SELECT * FROM tournaments WHERE organization_id=? AND id=?",org,id).firstOrNull()?:missing()
+    private fun registration(t:Map<String,Any>){if(t["status"]!="REGISTRATION")conflict()}
+    private fun active(t:Map<String,Any>){if(t["status"]!="IN_PROGRESS")conflict()}
+    private fun audit(p:SessionPrincipal,id:UUID,action:String) {
+        db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,'TOURNAMENT',?)",UUID.randomUUID(),p.userId,action,id)
+    }
+    private fun page(limit:Int,offset:Int){if(limit !in 1..100 || offset !in 0..100000)bad()}
+    @Transactional
+    fun create(org:UUID,p:SessionPrincipal,b:TournamentInput):Created {
+        admin(org,p)
+        val overs=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM->b.overs}
+        if(b.name.isBlank() || b.name.length>120 || b.season.length>80 || b.overs!=overs || b.overs !in 1..50 ||
+            b.teamSize !in 2..11 || b.winPoints !in 1..10 || b.tiePoints !in 0..b.winPoints ||
+            (b.competitionType==CompetitionType.GROUP_LEAGUE && b.groupCount !in 2..8) ||
+            (b.competitionType!=CompetitionType.GROUP_LEAGUE && b.groupCount!=1))bad()
+        if(b.format in setOf(MatchFormat.T20,MatchFormat.ODI) && b.teamSize<5)bad()
+        val id=UUID.randomUUID()
+        db.update("INSERT INTO tournaments(id,organization_id,name,season,competition_type,format,overs,team_size,win_points,tie_points,group_count,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            id,org,b.name.trim(),b.season.trim(),b.competitionType.name,b.format.name,b.overs,b.teamSize,b.winPoints,b.tiePoints,b.groupCount,p.userId)
+        audit(p,id,"TOURNAMENT_CREATED");return Created(id)
+    }
+    fun list(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
+        member(org,p);page(limit,offset)
+        return db.queryForList("SELECT * FROM tournaments WHERE organization_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",org,limit,offset)
+    }
+    fun detail(org:UUID,id:UUID,p:SessionPrincipal):Map<String,Any> {member(org,p);return tournament(org,id)}
+    @Transactional
+    fun register(org:UUID,id:UUID,p:SessionPrincipal,b:EntryInput) {
+        val role=lock(org,p);val t=tournament(org,id);registration(t)
+        if(role=="MEMBER" && !exists("SELECT user_id FROM team_roles WHERE organization_id=? AND team_id=? AND user_id=? AND role='MANAGER'",org,b.teamId,p.userId))forbidden()
+        if(b.seed !in 1..32 || b.groupNumber !in 1..(t["group_count"] as Number).toInt())bad()
+        if(!exists("SELECT id FROM squads WHERE organization_id=? AND team_id=? AND id=?",org,b.teamId,b.squadId))missing()
+        if(db.update("INSERT INTO tournament_entries(organization_id,tournament_id,team_id,squad_id,seed,group_number,registered_by) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+            org,id,b.teamId,b.squadId,b.seed,b.groupNumber,p.userId)!=1)conflict()
+        audit(p,id,"TOURNAMENT_ENTRY_REGISTERED")
+    }
+    @Transactional
+    fun review(org:UUID,id:UUID,team:UUID,p:SessionPrincipal,b:EntryReview) {
+        admin(org,p);registration(tournament(org,id))
+        if(db.update("UPDATE tournament_entries SET status=?,reviewed_by=? WHERE organization_id=? AND tournament_id=? AND team_id=? AND status='PENDING'",
+            if(b.approve)"APPROVED" else "REJECTED",p.userId,org,id,team)!=1)conflict()
+        audit(p,id,"TOURNAMENT_ENTRY_REVIEWED")
+    }
+    fun entries(org:UUID,id:UUID,p:SessionPrincipal):List<Map<String,Any>> {
+        member(org,p);tournament(org,id)
+        return db.queryForList("SELECT e.team_id,t.name,e.squad_id,e.seed,e.group_number,e.status FROM tournament_entries e JOIN teams t ON t.id=e.team_id WHERE e.organization_id=? AND e.tournament_id=? ORDER BY e.seed",org,id)
+    }
+    private fun insertFixtures(org:UUID,id:UUID,fixtures:List<Pairing>) {
+        fixtures.forEach{f->db.update("INSERT INTO tournament_fixtures(id,organization_id,tournament_id,round_number,slot,group_number,home_team_id,away_team_id) VALUES (?,?,?,?,?,?,?,?)",
+            UUID.randomUUID(),org,id,f.round,f.slot,f.group,f.home,f.away)}
+    }
+    @Transactional
+    fun generate(org:UUID,id:UUID,p:SessionPrincipal) {
+        admin(org,p);val t=tournament(org,id);registration(t)
+        if(exists("SELECT team_id FROM tournament_entries WHERE tournament_id=? AND status='PENDING'",id))conflict()
+        val entries=db.queryForList("SELECT team_id,squad_id,seed,group_number FROM tournament_entries WHERE tournament_id=? AND status='APPROVED' ORDER BY seed",id)
+        if(entries.size !in 2..32)conflict()
+        val type=CompetitionType.valueOf(t["competition_type"] as String)
+        val seeded=entries.map{SeededTeam(it["team_id"] as UUID,(it["seed"] as Number).toInt(),(it["group_number"] as Number).toInt())}
+        if(type==CompetitionType.KNOCKOUT && entries.size !in setOf(2,4,8,16,32))conflict()
+        if(type!=CompetitionType.KNOCKOUT && (seeded.groupBy{it.group}.size!=(t["group_count"] as Number).toInt() || seeded.groupBy{it.group}.values.any{it.size<2}))conflict()
+        val all=mutableSetOf<UUID>()
+        for(e in entries) {
+            val team=e["team_id"] as UUID;val squad=e["squad_id"] as UUID
+            val players=db.query("SELECT sm.player_id FROM squad_members sm JOIN team_memberships tm ON tm.player_id=sm.player_id AND tm.team_id=? AND tm.left_at IS NULL WHERE sm.squad_id=? AND sm.organization_id=?",
+                {rs,_->rs.getObject(1,UUID::class.java)},team,squad,org)
+            val count=db.queryForObject("SELECT count(*) FROM squad_members WHERE squad_id=?",Long::class.java,squad)
+            if(players.size<(t["team_size"] as Number).toInt() || players.size.toLong()!=count || players.any{!all.add(it)})conflict()
+            players.forEach{db.update("INSERT INTO tournament_players(organization_id,tournament_id,team_id,player_id) VALUES (?,?,?,?)",org,id,team,it)}
+        }
+        insertFixtures(org,id,if(type==CompetitionType.KNOCKOUT)TournamentEngine.knockout(seeded) else TournamentEngine.roundRobin(seeded))
+        db.update("UPDATE tournaments SET status='IN_PROGRESS' WHERE id=?",id);audit(p,id,"TOURNAMENT_FIXTURES_GENERATED")
+    }
+    fun fixtures(org:UUID,id:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
+        member(org,p);tournament(org,id);page(limit,offset)
+        return db.queryForList("SELECT f.*,h.name AS home_name,a.name AS away_name,m.status AS match_status,r.outcome,r.winner_team_id FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.organization_id=? AND f.tournament_id=? ORDER BY f.round_number,f.slot LIMIT ? OFFSET ?",org,id,limit,offset)
+    }
+    @Transactional
+    fun schedule(org:UUID,id:UUID,fixture:UUID,p:SessionPrincipal,b:FixtureSchedule):Created {
+        admin(org,p);val t=tournament(org,id);active(t)
+        val f=db.queryForList("SELECT * FROM tournament_fixtures WHERE organization_id=? AND tournament_id=? AND id=?",org,id,fixture).firstOrNull()?:missing()
+        val previous=f["current_match_id"] as UUID?
+        if(previous!=null) {
+            val prior=db.queryForList("SELECT m.status,r.outcome FROM matches m LEFT JOIN match_results r ON r.match_id=m.id WHERE m.id=?",previous).first()
+            val replay=prior["status"]=="COMPLETED" && prior["outcome"]=="TIE" && t["competition_type"]=="KNOCKOUT"
+            if(prior["status"] !in setOf("CANCELLED","ABANDONED") && !replay)conflict()
+        }
+        val match=matches.schedule(org,p,MatchInput(f["home_team_id"] as UUID,f["away_team_id"] as UUID,b.venueId,
+            format=MatchFormat.valueOf(t["format"] as String),overs=(t["overs"] as Number).toInt(),teamSize=(t["team_size"] as Number).toInt(),
+            scheduledStart=b.scheduledStart,scheduledEnd=b.scheduledEnd))
+        db.update("UPDATE matches SET kind='TOURNAMENT' WHERE id=?",match.id)
+        db.update("INSERT INTO tournament_fixture_matches(organization_id,tournament_id,fixture_id,match_id) VALUES (?,?,?,?)",org,id,fixture,match.id)
+        db.update("UPDATE tournament_fixtures SET current_match_id=? WHERE id=?",match.id,fixture)
+        audit(p,id,"TOURNAMENT_MATCH_SCHEDULED");return match
+    }
+    fun attempts(org:UUID,id:UUID,fixture:UUID,p:SessionPrincipal):List<Map<String,Any>> {
+        member(org,p);tournament(org,id)
+        if(!exists("SELECT id FROM tournament_fixtures WHERE organization_id=? AND tournament_id=? AND id=?",org,id,fixture))missing()
+        return db.queryForList("SELECT a.match_id,m.status,m.scheduled_start,r.outcome,r.winner_team_id FROM tournament_fixture_matches a JOIN matches m ON m.id=a.match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE a.fixture_id=? ORDER BY a.created_at,a.match_id",fixture)
+    }
+    private fun standingsInternal(id:UUID,t:Map<String,Any>):List<Standing> {
+        if(t["competition_type"]=="KNOCKOUT")bad()
+        val teams=db.query("SELECT e.team_id,e.group_number,t.name FROM tournament_entries e JOIN teams t ON t.id=e.team_id WHERE e.tournament_id=? AND e.status='APPROVED'",
+            {rs,_->LeagueTeam(rs.getObject(1,UUID::class.java),rs.getString("name"),rs.getInt("group_number"))},id)
+        val rows=db.queryForList("SELECT f.current_match_id,r.winner_team_id FROM tournament_fixtures f JOIN matches m ON m.id=f.current_match_id JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND m.status='COMPLETED'",id)
+        val played=rows.map{r->
+            val states=db.query("SELECT state::text FROM match_innings WHERE match_id=? ORDER BY number",{rs,_->json.readValue(rs.getString(1),InningsState::class.java)},r["current_match_id"])
+            if(states.size!=2 || states.any{!it.complete})conflict()
+            fun innings(s:InningsState)=LeagueInnings(s.battingTeam,s.runs,s.legalBalls,s.rules.overs*6,s.wickets>=s.rules.teamSize-1)
+            LeagueMatch(innings(states[0]),innings(states[1]),r["winner_team_id"] as UUID?)
+        }
+        return StandingsEngine.calculate(teams,played,(t["win_points"] as Number).toInt(),(t["tie_points"] as Number).toInt())
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun standings(org:UUID,id:UUID,p:SessionPrincipal):List<Standing> {member(org,p);return standingsInternal(id,tournament(org,id))}
+    @Transactional
+    fun advance(org:UUID,id:UUID,p:SessionPrincipal) {
+        admin(org,p);val t=tournament(org,id);active(t)
+        if(t["competition_type"]!="KNOCKOUT")bad()
+        val round=db.queryForObject("SELECT max(round_number) FROM tournament_fixtures WHERE tournament_id=?",Int::class.java,id)?:conflict()
+        val rows=db.queryForList("SELECT f.current_match_id,m.status,r.winner_team_id FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND f.round_number=? ORDER BY f.slot",id,round)
+        if(rows.isEmpty() || rows.any{it["status"]!="COMPLETED" || it["winner_team_id"]==null})conflict()
+        val winners=rows.map{it["winner_team_id"] as UUID}
+        if(winners.size==1) {
+            db.update("UPDATE tournaments SET status='COMPLETED',champion_team_id=? WHERE id=?",winners[0],id)
+            audit(p,id,"TOURNAMENT_COMPLETED")
+        } else {
+            insertFixtures(org,id,TournamentEngine.nextRound(round,winners));audit(p,id,"TOURNAMENT_ROUND_ADVANCED")
+        }
+    }
+    @Transactional
+    fun finishLeague(org:UUID,id:UUID,p:SessionPrincipal) {
+        admin(org,p);val t=tournament(org,id);active(t)
+        if(t["competition_type"]=="KNOCKOUT")bad()
+        if(exists("SELECT f.id FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND (m.status IS DISTINCT FROM 'COMPLETED' OR r.match_id IS NULL)",id))conflict()
+        val leaders=standingsInternal(id,t).filter{it.rank==1}
+        val champion=if(t["competition_type"]=="ROUND_ROBIN" && leaders.size==1)leaders.first().teamId else null
+        db.update("UPDATE tournaments SET status='COMPLETED',champion_team_id=? WHERE id=?",champion,id)
+        audit(p,id,"TOURNAMENT_COMPLETED")
+    }
+}

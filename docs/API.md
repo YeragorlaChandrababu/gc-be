@@ -79,3 +79,21 @@ Same match prefix. Assigned scorer only: GET /scoring-device returns {lease: nul
 
 ## Public live scores and private WebSocket
 GET /api/v1/public/matches?status=LIVE|UPCOMING|RESULTS&limit=50&offset=0 lists opted-in matches without login. GET /api/v1/public/matches/{id}/scorecard returns aggregate scores and approved result only, or 404 for private matches. PUT visibility remains owner/admin-only. WSS /ws/scores/{org}/{match} uses bearer header and membership authorization; initial and subsequent scorecard snapshots. No scoring commands on WebSocket. Public anonymous streaming is not enabled.
+
+## Tournaments
+Prefix /api/v1/organizations/{org}/tournaments. Bearer membership required, owner/admin manages competition, delegated team manager may register own team.
+| Method | Path | Body |
+|---|---|---|
+| POST | / | name,season,competitionType,format,overs,teamSize,winPoints,tiePoints,groupCount |
+| GET | / | limit,offset |
+| GET | /{id} | none |
+| GET/POST | /{id}/entries | POST teamId,squadId,seed,groupNumber |
+| POST | /{id}/entries/{team}/review | approve |
+| POST | /{id}/generate | none |
+| GET | /{id}/fixtures | limit,offset |
+| POST | /{id}/fixtures/{fixture}/schedule | venueId,scheduledStart,scheduledEnd |
+| GET | /{id}/fixtures/{fixture}/attempts | none |
+| GET | /{id}/standings | league/group league |
+| POST | /{id}/advance | knockout only |
+| POST | /{id}/finish | league/group league only |
+See TOURNAMENT_MANAGEMENT.md for restrictions and tie handling.
