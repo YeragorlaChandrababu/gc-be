@@ -1,0 +1,55 @@
+package com.gullycricket.scoring
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
+import java.time.Instant
+
+data class PublicMatch(val id:UUID,val home:String,val away:String,val venue:String,
+    val format:String,val overs:Int,val scheduledStart:Instant,val status:String,val revision:Long)
+data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val wickets:Int,val legalBalls:Int,
+    val target:Int?,val complete:Boolean)
+data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val marginUnit:String?)
+data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?)
+@Service
+class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper) {
+    private val projection="SELECT m.id,h.name AS home,a.name AS away,v.name AS venue,m.format,m.overs,m.scheduled_start,m.status,m.revision FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id"
+    private fun row(rs:java.sql.ResultSet)=PublicMatch(rs.getObject("id",UUID::class.java),rs.getString("home"),
+        rs.getString("away"),rs.getString("venue"),rs.getString("format"),rs.getInt("overs"),rs.getTimestamp("scheduled_start").toInstant(),rs.getString("status"),rs.getLong("revision"))
+    @Transactional(readOnly=true)
+    fun list(limit:Int,offset:Int,status:String?):List<PublicMatch> {
+        if(limit !in 1..100 || offset !in 0..100000 || (status!=null && status !in setOf("LIVE","UPCOMING","RESULTS"))) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val filter=when(status){
+            "LIVE"->" AND m.status IN ('IN_PROGRESS','INNINGS_BREAK','SUSPENDED','AWAITING_RESULT_APPROVAL')"
+            "UPCOMING"->" AND m.status IN ('SCHEDULED','READY','TOSS_COMPLETED')"
+            "RESULTS"->" AND m.status IN ('COMPLETED','CORRECTED_FINALIZED')"
+            else->""
+        }
+        return db.query(projection+" WHERE m.visibility='PUBLIC'"+filter+" ORDER BY m.scheduled_start DESC,m.id LIMIT ? OFFSET ?",{rs,_->row(rs)},limit,offset)
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun scorecard(id:UUID):PublicScorecard {
+        val m=db.query(projection+" WHERE m.visibility='PUBLIC' AND m.id=?",{rs,_->row(rs)},id).firstOrNull()
+            ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        val innings=db.query("SELECT i.state::text,t.name FROM match_innings i JOIN teams t ON t.id=CAST(i.state->>'battingTeam' AS uuid) WHERE i.match_id=? ORDER BY i.number",
+            {rs,_->val s=json.readValue(rs.getString(1),InningsState::class.java);PublicInnings(s.number,rs.getString(2),s.runs,s.wickets,s.legalBalls,s.target,s.complete)},id)
+        val result=db.query("SELECT r.outcome,t.name,r.margin,r.margin_unit FROM match_results r LEFT JOIN teams t ON t.id=r.winner_team_id WHERE r.match_id=?",
+            {rs,_->PublicResult(rs.getString("outcome"),rs.getString("name"),rs.getInt("margin"),rs.getString("margin_unit"))},id).firstOrNull()
+        return PublicScorecard(m,innings,result)
+    }
+}
+@RestController
+@RequestMapping("/api/v1/public/matches")
+class PublicScoreController(private val scores:PublicScores) {
+    @GetMapping
+    fun list(@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int,
+        @RequestParam(required=false) status:String?)=scores.list(limit,offset,status)
+    @GetMapping("/{id}/scorecard")
+    fun scorecard(@PathVariable id:UUID)=scores.scorecard(id)
+}

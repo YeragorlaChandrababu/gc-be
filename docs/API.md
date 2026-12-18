@@ -76,3 +76,6 @@ Each write returns eventId, acceptedRevision and current scorecard. Retrying exa
 
 ## Device lease and offline batch
 Same match prefix. Assigned scorer only: GET /scoring-device returns {lease: null or {sessionId,generation,matchRevision,currentDevice}}. POST /scoring-device takes expectedRevision, expectedGeneration (0 if no lease), optional handoverReason. Initial acquisition does not advance revision; explicit handover does. POST /events/batch accepts {deliveries:[RecordDelivery,...]} up to 100, returns acknowledged eventId/acceptedRevision pairs and current scorecard. Batch rejection is atomic. PUT /visibility takes {public:boolean,expectedRevision:number}, organization owner/admin only, defaults private. Public read endpoints are not enabled yet.
+
+## Public live scores and private WebSocket
+GET /api/v1/public/matches?status=LIVE|UPCOMING|RESULTS&limit=50&offset=0 lists opted-in matches without login. GET /api/v1/public/matches/{id}/scorecard returns aggregate scores and approved result only, or 404 for private matches. PUT visibility remains owner/admin-only. WSS /ws/scores/{org}/{match} uses bearer header and membership authorization; initial and subsequent scorecard snapshots. No scoring commands on WebSocket. Public anonymous streaming is not enabled.

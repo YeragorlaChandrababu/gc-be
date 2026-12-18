@@ -20,3 +20,5 @@ Batch 4: team delegation, season-labeled squads, match scheduling, venue/team ov
 Batch 5: version-1 limited-overs scoring, immutable event storage, innings state, optimistic revisions, exact retry acknowledgement, undo, result approval and scorecard endpoints. Full rules coverage, live sync, device leases, bulk offline upload, and finalized corrections remain open.
 
 Batch 6 initial: explicit scorer session lease, audited handover, atomic delivery batches, persistent scoring outbox and private-by-default match visibility. Public read and live broadcast transport, client queue and conflict review remain open.
+
+Batch 6: public aggregate scorecards, authenticated live score WebSocket and single-instance durable outbox dispatch implemented. Android queue, reconnect client, public streaming and end-to-end live transport testing remain pending.
