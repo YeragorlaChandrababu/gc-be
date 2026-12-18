@@ -1,0 +1,91 @@
+package com.gullycricket
+
+import com.gullycricket.competition.*
+import com.gullycricket.cricket.*
+import com.gullycricket.identity.AuthService
+import com.gullycricket.identity.SessionPrincipal
+import com.gullycricket.identity.Tokens
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.web.server.ResponseStatusException
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import java.time.Instant
+import java.util.UUID
+
+@Testcontainers
+@SpringBootTest(properties=["spring.datasource.password=test-only"])
+class MatchSetupIntegrationTest {
+    companion object {
+        @Container @ServiceConnection @JvmStatic
+        val postgres=PostgreSQLContainer<Nothing>("postgres:17-alpine")
+    }
+    @Autowired lateinit var db:JdbcTemplate
+    @Autowired lateinit var auth:AuthService
+    @Autowired lateinit var cricket:CricketService
+    @Autowired lateinit var matches:MatchService
+    private fun account():SessionPrincipal {
+        val name="u_"+UUID.randomUUID().toString().replace("-","")
+        auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")
+        val user=requireNotNull(db.queryForObject("SELECT id FROM users WHERE username=?",UUID::class.java,name))
+        val token=Tokens.generate()
+        db.update("INSERT INTO account_tokens(id,user_id,purpose,token_hash,expires_at) VALUES (?,?,'EMAIL_VERIFICATION',?,now()+interval '1 hour')",UUID.randomUUID(),user,Tokens.hash(token))
+        assertTrue(auth.verify(token))
+        return requireNotNull(auth.authenticate(requireNotNull(auth.login(name,"test-passphrase-12345",null)).accessToken))
+    }
+    private fun join(org:UUID,owner:SessionPrincipal,member:SessionPrincipal) {
+        val id=cricket.invite(org,owner,InvitationInput(member.userId)).id
+        cricket.decideInvitation(id,member,DecisionInput(true))
+    }
+    private fun denied(status:HttpStatus,action:()->Unit) {
+        assertEquals(status,assertThrows(ResponseStatusException::class.java){action()}.statusCode)
+    }
+    @Test fun schedulingLineupsAndToss() {
+        val owner=account();val coach=account();val outsider=account()
+        val org=cricket.createOrganization(owner,OrganizationInput("Club",OrganizationKind.CLUB)).id
+        join(org,owner,coach)
+        val home=cricket.createTeam(org,owner,TeamInput("Home")).id
+        val away=cricket.createTeam(org,owner,TeamInput("Away")).id
+        val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
+        fun roster(team:UUID):List<UUID> = (1..3).map {
+            val id=cricket.createPlayer(org,owner,PlayerInput("Player $it")).id
+            cricket.addRoster(org,team,owner,RosterInput(id,it));id
+        }
+        val h=roster(home);val a=roster(away)
+        denied(HttpStatus.FORBIDDEN){matches.createSquad(org,home,coach,SquadInput("Season"))}
+        matches.grantRole(org,home,owner,TeamRoleInput(coach.userId,TeamRole.COACH))
+        val squad=matches.createSquad(org,home,coach,SquadInput("Season","2027")).id
+        denied(HttpStatus.FORBIDDEN){matches.createSquad(org,away,coach,SquadInput("Season"))}
+        denied(HttpStatus.CONFLICT){matches.replaceSquad(org,home,squad,coach,SquadPlayers(a))}
+        matches.replaceSquad(org,home,squad,coach,SquadPlayers(h))
+        val start=Instant.parse("2027-01-01T09:00:00Z")
+        val b=MatchInput(home,away,venue,homeSquadId=squad,format=MatchFormat.T5,overs=5,teamSize=2,scheduledStart=start,scheduledEnd=start.plusSeconds(3600))
+        val id=matches.schedule(org,owner,b).id
+        denied(HttpStatus.CONFLICT){matches.schedule(org,owner,b)}
+        denied(HttpStatus.NOT_FOUND){matches.details(org,id,outsider)}
+        denied(HttpStatus.CONFLICT){matches.ready(org,id,owner)}
+        denied(HttpStatus.CONFLICT){matches.toss(org,id,owner,TossInput(home,TossDecision.BAT))}
+        denied(HttpStatus.BAD_REQUEST){matches.lineup(org,id,home,coach,LineupInput(listOf(h[0],h[0]),emptyList(),h[0]))}
+        matches.lineup(org,id,home,coach,LineupInput(h.take(2),listOf(h[2]),h[0],h[1]))
+        denied(HttpStatus.FORBIDDEN){matches.lineup(org,id,away,coach,LineupInput(a.take(2),emptyList(),a[0]))}
+        matches.lineup(org,id,away,owner,LineupInput(a.take(2),listOf(a[2]),a[0]))
+        denied(HttpStatus.CONFLICT){matches.ready(org,id,owner)}
+        matches.assignOfficial(org,id,owner,OfficialInput(owner.userId,OfficialRole.SCORER))
+        matches.assignOfficial(org,id,owner,OfficialInput(coach.userId,OfficialRole.UMPIRE))
+        matches.ready(org,id,owner)
+        denied(HttpStatus.CONFLICT){matches.lineup(org,id,home,coach,LineupInput(h.take(2),emptyList(),h[0]))}
+        matches.toss(org,id,coach,TossInput(home,TossDecision.FIELD))
+        assertEquals("TOSS_COMPLETED",matches.details(org,id,owner)["status"])
+        assertEquals("FIELD",matches.details(org,id,owner)["toss_decision"])
+        assertEquals(6,matches.lineups(org,id,owner).size)
+        matches.cancel(org,id,owner,CancelInput("Weather"))
+        assertEquals("CANCELLED",matches.details(org,id,owner)["status"])
+        assertNotNull(matches.schedule(org,owner,b).id)
+    }
+}

@@ -33,7 +33,7 @@ class MatchService(private val db:JdbcTemplate) {
     }
     private fun teamManage(org:UUID,team:UUID,p:SessionPrincipal) {
         lock(org); val r=member(org,p);teamExists(org,team)
-        if(r=="MEMBER" && !exists("SELECT user_id FROM team_roles WHERE organization_id=? AND team_id=? AND user_id=? AND role IN ('MANAGER','COACH','CAPTAIN')",org,team,p.userId)) forbidden()
+        if(r=="MEMBER" && !exists("SELECT tr.user_id FROM team_roles tr WHERE tr.organization_id=? AND tr.team_id=? AND tr.user_id=? AND (tr.role IN ('MANAGER','COACH') OR (tr.role='CAPTAIN' AND EXISTS (SELECT 1 FROM players p JOIN team_memberships m ON m.player_id=p.id WHERE p.user_id=tr.user_id AND m.team_id=tr.team_id AND m.left_at IS NULL)))",org,team,p.userId)) forbidden()
     }
     private fun audit(p:SessionPrincipal,action:String,type:String,id:UUID) {
         db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?)",UUID.randomUUID(),p.userId,action,type,id)
