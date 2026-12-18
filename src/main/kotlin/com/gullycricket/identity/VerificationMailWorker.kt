@@ -34,7 +34,7 @@ class VerificationMailWorker(private val db: JdbcTemplate, private val mail: Jav
         db.update("INSERT INTO account_tokens(id,user_id,purpose,token_hash,expires_at) VALUES (?,?,?,?,now()+cast(? as interval))",
             tokenId,job.user,job.purpose,Tokens.hash(token),expiry)
         val message = SimpleMailMessage().apply {
-            setFrom(from)
+            setFrom(this@VerificationMailWorker.from)
             setTo(job.email)
             subject = if (verify) "Verify your Gully Cricket account" else "Reset your Gully Cricket password"
             text = "Enter this one-time code in the Gully Cricket app: $token\nExpires in $expiry. Ignore this message if you did not request it."

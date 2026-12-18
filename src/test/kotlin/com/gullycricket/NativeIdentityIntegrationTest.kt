@@ -1,0 +1,116 @@
+package com.gullycricket
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.gullycricket.identity.AuthService
+import com.gullycricket.identity.Tokens
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+import org.springframework.http.MediaType
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import java.util.UUID
+
+@Testcontainers
+@SpringBootTest(properties = ["spring.datasource.password=test-only"])
+@AutoConfigureMockMvc
+class NativeIdentityIntegrationTest {
+    companion object {
+        @Container
+        @ServiceConnection
+        @JvmStatic
+        val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
+    }
+    @Autowired lateinit var mvc: MockMvc
+    @Autowired lateinit var json: ObjectMapper
+    @Autowired lateinit var db: JdbcTemplate
+    @Autowired lateinit var auth: AuthService
+    private val original = "test-password-1234"
+    private val replacement = "replacement-password-5678"
+
+    private fun postJson(path: String, payload: Any) = mvc.perform(
+        post("/api/v1$path").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(payload))
+    )
+
+    private fun tokenFor(userId: UUID, purpose: String): String {
+        val token = Tokens.generate()
+        db.update("INSERT INTO account_tokens(id,user_id,purpose,token_hash,expires_at) VALUES (?,?,?,?,now()+interval '1 hour')",
+            UUID.randomUUID(),userId,purpose,Tokens.hash(token))
+        return token
+    }
+
+    private fun createAccount(): Pair<String, UUID> {
+        val name = "u_" + UUID.randomUUID().toString().replace("-","")
+        auth.register(name,"$name@example.test","Test Player",original)
+        val id = requireNotNull(db.queryForObject("SELECT id FROM users WHERE username=?",UUID::class.java,name))
+        return name to id
+    }
+
+    @Test fun nativeRegistrationAndReplayProtection() {
+        val (name,id) = createAccount()
+        assertEquals("PENDING",db.queryForObject("SELECT status FROM users WHERE id=?",String::class.java,id))
+        assertEquals(1L,db.queryForObject("SELECT count(*) FROM identity_mail_jobs WHERE user_id=?",Long::class.java,id))
+        postJson("/auth/login",mapOf("identifier" to name,"password" to original)).andExpect(status().isUnauthorized)
+        val code = tokenFor(id,"EMAIL_VERIFICATION")
+        postJson("/auth/verify-email",mapOf("token" to code)).andExpect(status().isOk)
+        postJson("/auth/verify-email",mapOf("token" to code)).andExpect(status().isBadRequest)
+        val login = postJson("/auth/login",mapOf("identifier" to name.uppercase(),"password" to original))
+            .andExpect(status().isOk).andReturn()
+        val first = json.readTree(login.response.contentAsString)
+        val access = first["accessToken"].asText()
+        val refresh = first["refreshToken"].asText()
+        assertTrue(Tokens.valid(access))
+        mvc.perform(get("/api/v1/users/me").header("Authorization","Bearer $access"))
+            .andExpect(status().isOk).andExpect(jsonPath("$.username").value(name))
+        val rotated = json.readTree(postJson("/auth/refresh",mapOf("token" to refresh))
+            .andExpect(status().isOk).andReturn().response.contentAsString)
+        val nextAccess = rotated["accessToken"].asText()
+        assertNotEquals(access,nextAccess)
+        assertNull(auth.authenticate(access))
+        assertNotNull(auth.authenticate(nextAccess))
+        postJson("/auth/refresh",mapOf("token" to refresh)).andExpect(status().isUnauthorized)
+        assertNull(auth.authenticate(nextAccess))
+        assertNull(auth.refresh(rotated["refreshToken"].asText()))
+    }
+
+    @Test fun recoveryRevokesAllSessionsAndTokenIsSingleUse() {
+        val (name,id) = createAccount()
+        assertTrue(auth.verify(tokenFor(id,"EMAIL_VERIFICATION")))
+        val first = requireNotNull(auth.login(name,original,"Phone"))
+        val second = requireNotNull(auth.login("$name@example.test",original,"Tablet"))
+        val reset = tokenFor(id,"PASSWORD_RESET")
+        assertTrue(auth.resetPassword(reset,replacement))
+        assertFalse(auth.resetPassword(reset,original))
+        assertNull(auth.authenticate(first.accessToken))
+        assertNull(auth.authenticate(second.accessToken))
+        assertNull(auth.refresh(first.refreshToken))
+        assertNull(auth.login(name,original,null))
+        assertNotNull(auth.login(name,replacement,null))
+    }
+
+    @Test fun scopedSessionRevocation() {
+        val (firstName,firstId) = createAccount()
+        val (secondName,secondId) = createAccount()
+        assertTrue(auth.verify(tokenFor(firstId,"EMAIL_VERIFICATION")))
+        assertTrue(auth.verify(tokenFor(secondId,"EMAIL_VERIFICATION")))
+        val first = requireNotNull(auth.login(firstName,original,null))
+        val second = requireNotNull(auth.login(secondName,original,null))
+        val firstPrincipal = requireNotNull(auth.authenticate(first.accessToken))
+        val secondPrincipal = requireNotNull(auth.authenticate(second.accessToken))
+        mvc.perform(delete("/api/v1/sessions/"+secondPrincipal.sessionId).header("Authorization","Bearer "+first.accessToken))
+            .andExpect(status().isNoContent)
+        assertNotNull(auth.authenticate(second.accessToken))
+        assertEquals(1,auth.sessions(firstPrincipal).size)
+        mvc.perform(post("/api/v1/auth/logout").header("Authorization","Bearer "+first.accessToken))
+            .andExpect(status().isNoContent)
+        assertNull(auth.authenticate(first.accessToken))
+    }
+}
