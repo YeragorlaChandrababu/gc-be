@@ -1,0 +1,12 @@
+# Implementation roadmap
+- [ ] 1 Foundation: build, PostgreSQL, Flyway, health, CI, deployment.
+- [ ] 2 Identity: verified registration, username/email login, Argon2id, rotating sessions, recovery, MFA, device revocation and scoped permissions.
+- [ ] 3 Organizations, players independent of accounts, reviewed claims, teams, effective-dated memberships, squads and venues.
+- [ ] 4 Match lifecycle, versioned cricket rules, immutable scoring events, scorecards and audited corrections.
+- [ ] 5 Idempotent offline sync, optimistic revisions, authorized scoring sessions, transactional outbox and live WebSockets.
+- [ ] 6 Tournaments, eligibility, fixture generation, standings and playoff progression.
+- [ ] 7 Statistics, public APIs and privacy controls.
+- [ ] 8 Media, notifications, moderation, administrative APIs and audit.
+- [ ] 9 Android contracts, integration and end-to-end tests.
+- [ ] 10 Production hardening, HTTPS, automated backups, tested restoration and deployment.
+Phase 1 initial scaffold and identity schema are committed; runtime verification, CI and full deployment acceptance remain open.
