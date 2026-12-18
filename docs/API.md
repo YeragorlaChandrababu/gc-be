@@ -103,3 +103,5 @@ Organization prefix /api/v1/organizations/{org}; membership required. GET /playe
 
 ## Awards and public tournaments
 Authenticated org prefix: GET/POST /matches/{id}/awards and /tournaments/{id}/awards; POST {playerId,reason}. Owner/admin selects a participating player after finalization; one active award per subject. POST /awards/{id}/revoke {reason} retains history. GET includes revoked awards. PUT /tournaments/{id}/visibility {public:boolean} owner/admin. Anonymous GET /api/v1/public/tournaments and /api/v1/public/tournaments/{id}, limit/offset. Public fixtures expose team names and bracket positions; match-level details only when match itself is public. Tournament champion and status are intentionally public when tournament published. No player identities, award reasons or account data exposed.
+
+GROUP_KNOCKOUT is an additional tournament competitionType with groupCount=2. POST /{id}/advance generates semifinals from unambiguous top-two group ranks, then advances winners. GET fixtures includes phase LEAGUE/KNOCKOUT; standings exclude playoff matches. POST finish is unavailable for knockout formats.

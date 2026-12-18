@@ -28,3 +28,5 @@ Batch 7: tournament configuration, entries, squad snapshots, round-robin/group l
 Batch 8: rebuildable finalized-match statistics, player/team records, format and tournament filters, leaderboards and organization search. Awards and public tournament visibility schema added; endpoints and verification follow.
 
 Batch 8 adds reviewed player awards with revocation history, public tournament listings and sanitized fixture pages. Group playoffs, advanced scorecards, public player privacy controls, performance benchmarks and full end-to-end UI remain open.
+
+Batch 8 follow-up: two-group league-to-knockout competition, cross-group semifinals, approved winner progression and tie-safe qualification implemented. Arbitrary group counts/playoff seeds and formal tie-break adjudication remain pending.

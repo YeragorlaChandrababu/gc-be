@@ -41,7 +41,8 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         if(b.name.isBlank() || b.name.length>120 || b.season.length>80 || b.overs!=overs || b.overs !in 1..50 ||
             b.teamSize !in 2..11 || b.winPoints !in 1..10 || b.tiePoints !in 0..b.winPoints ||
             (b.competitionType==CompetitionType.GROUP_LEAGUE && b.groupCount !in 2..8) ||
-            (b.competitionType!=CompetitionType.GROUP_LEAGUE && b.groupCount!=1))bad()
+            (b.competitionType==CompetitionType.GROUP_KNOCKOUT && b.groupCount!=2) ||
+            (b.competitionType !in setOf(CompetitionType.GROUP_LEAGUE,CompetitionType.GROUP_KNOCKOUT) && b.groupCount!=1))bad()
         if(b.format in setOf(MatchFormat.T20,MatchFormat.ODI) && b.teamSize<5)bad()
         val id=UUID.randomUUID()
         db.update("INSERT INTO tournaments(id,organization_id,name,season,competition_type,format,overs,team_size,win_points,tie_points,group_count,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -74,9 +75,9 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         member(org,p);tournament(org,id)
         return db.queryForList("SELECT e.team_id,t.name,e.squad_id,e.seed,e.group_number,e.status FROM tournament_entries e JOIN teams t ON t.id=e.team_id WHERE e.organization_id=? AND e.tournament_id=? ORDER BY e.seed",org,id)
     }
-    private fun insertFixtures(org:UUID,id:UUID,fixtures:List<Pairing>) {
-        fixtures.forEach{f->db.update("INSERT INTO tournament_fixtures(id,organization_id,tournament_id,round_number,slot,group_number,home_team_id,away_team_id) VALUES (?,?,?,?,?,?,?,?)",
-            UUID.randomUUID(),org,id,f.round,f.slot,f.group,f.home,f.away)}
+    private fun insertFixtures(org:UUID,id:UUID,fixtures:List<Pairing>,phase:String="LEAGUE") {
+        fixtures.forEach{f->db.update("INSERT INTO tournament_fixtures(id,organization_id,tournament_id,round_number,slot,group_number,home_team_id,away_team_id,phase) VALUES (?,?,?,?,?,?,?,?,?)",
+            UUID.randomUUID(),org,id,f.round,f.slot,f.group,f.home,f.away,phase)}
     }
     @Transactional
     fun generate(org:UUID,id:UUID,p:SessionPrincipal) {
@@ -97,7 +98,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
             if(players.size<(t["team_size"] as Number).toInt() || players.size.toLong()!=count || players.any{!all.add(it)})conflict()
             players.forEach{db.update("INSERT INTO tournament_players(organization_id,tournament_id,team_id,player_id) VALUES (?,?,?,?)",org,id,team,it)}
         }
-        insertFixtures(org,id,if(type==CompetitionType.KNOCKOUT)TournamentEngine.knockout(seeded) else TournamentEngine.roundRobin(seeded))
+        insertFixtures(org,id,if(type==CompetitionType.KNOCKOUT)TournamentEngine.knockout(seeded) else TournamentEngine.roundRobin(seeded),if(type==CompetitionType.KNOCKOUT)"KNOCKOUT" else "LEAGUE")
         db.update("UPDATE tournaments SET status='IN_PROGRESS' WHERE id=?",id);audit(p,id,"TOURNAMENT_FIXTURES_GENERATED")
     }
     fun fixtures(org:UUID,id:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
@@ -111,7 +112,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         val previous=f["current_match_id"] as UUID?
         if(previous!=null) {
             val prior=db.queryForList("SELECT m.status,r.outcome FROM matches m LEFT JOIN match_results r ON r.match_id=m.id WHERE m.id=?",previous).first()
-            val replay=prior["status"]=="COMPLETED" && prior["outcome"]=="TIE" && t["competition_type"]=="KNOCKOUT"
+            val replay=prior["status"]=="COMPLETED" && prior["outcome"]=="TIE" && f["phase"]=="KNOCKOUT"
             if(prior["status"] !in setOf("CANCELLED","ABANDONED") && !replay)conflict()
         }
         val match=matches.schedule(org,p,MatchInput(f["home_team_id"] as UUID,f["away_team_id"] as UUID,b.venueId,
@@ -131,7 +132,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         if(t["competition_type"]=="KNOCKOUT")bad()
         val teams=db.query("SELECT e.team_id,e.group_number,t.name FROM tournament_entries e JOIN teams t ON t.id=e.team_id WHERE e.tournament_id=? AND e.status='APPROVED'",
             {rs,_->LeagueTeam(rs.getObject(1,UUID::class.java),rs.getString("name"),rs.getInt("group_number"))},id)
-        val rows=db.queryForList("SELECT f.current_match_id,r.winner_team_id FROM tournament_fixtures f JOIN matches m ON m.id=f.current_match_id JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND m.status='COMPLETED'",id)
+        val rows=db.queryForList("SELECT f.current_match_id,r.winner_team_id FROM tournament_fixtures f JOIN matches m ON m.id=f.current_match_id JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND f.phase='LEAGUE' AND m.status='COMPLETED'",id)
         val played=rows.map{r->
             val states=db.query("SELECT state::text FROM match_innings WHERE match_id=? ORDER BY number",{rs,_->json.readValue(rs.getString(1),InningsState::class.java)},r["current_match_id"])
             if(states.size!=2 || states.any{!it.complete})conflict()
@@ -145,7 +146,15 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
     @Transactional
     fun advance(org:UUID,id:UUID,p:SessionPrincipal) {
         admin(org,p);val t=tournament(org,id);active(t)
-        if(t["competition_type"]!="KNOCKOUT")bad()
+        if(t["competition_type"] !in setOf("KNOCKOUT","GROUP_KNOCKOUT"))bad()
+        if(t["competition_type"]=="GROUP_KNOCKOUT" && !exists("SELECT id FROM tournament_fixtures WHERE tournament_id=? AND phase='KNOCKOUT'",id)) {
+            if(exists("SELECT f.id FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND f.phase='LEAGUE' AND (m.status IS DISTINCT FROM 'COMPLETED' OR r.match_id IS NULL)",id))conflict()
+            val next=(db.queryForObject("SELECT max(round_number) FROM tournament_fixtures WHERE tournament_id=?",Int::class.java,id)?:conflict())+1
+            val qualifiers=try{TournamentEngine.crossGroupSemifinals(next,standingsInternal(id,t))}catch(_:IllegalArgumentException){conflict()}catch(_:NoSuchElementException){conflict()}
+            insertFixtures(org,id,qualifiers,"KNOCKOUT")
+            audit(p,id,"TOURNAMENT_PLAYOFFS_GENERATED")
+            return
+        }
         val round=db.queryForObject("SELECT max(round_number) FROM tournament_fixtures WHERE tournament_id=?",Int::class.java,id)?:conflict()
         val rows=db.queryForList("SELECT f.current_match_id,m.status,r.winner_team_id FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND f.round_number=? ORDER BY f.slot",id,round)
         if(rows.isEmpty() || rows.any{it["status"]!="COMPLETED" || it["winner_team_id"]==null})conflict()
@@ -154,13 +163,13 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
             db.update("UPDATE tournaments SET status='COMPLETED',champion_team_id=? WHERE id=?",winners[0],id)
             audit(p,id,"TOURNAMENT_COMPLETED")
         } else {
-            insertFixtures(org,id,TournamentEngine.nextRound(round,winners));audit(p,id,"TOURNAMENT_ROUND_ADVANCED")
+            insertFixtures(org,id,TournamentEngine.nextRound(round,winners),"KNOCKOUT");audit(p,id,"TOURNAMENT_ROUND_ADVANCED")
         }
     }
     @Transactional
     fun finishLeague(org:UUID,id:UUID,p:SessionPrincipal) {
         admin(org,p);val t=tournament(org,id);active(t)
-        if(t["competition_type"]=="KNOCKOUT")bad()
+        if(t["competition_type"] !in setOf("ROUND_ROBIN","GROUP_LEAGUE"))bad()
         if(exists("SELECT f.id FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? AND (m.status IS DISTINCT FROM 'COMPLETED' OR r.match_id IS NULL)",id))conflict()
         val leaders=standingsInternal(id,t).filter{it.rank==1}
         val champion=if(t["competition_type"]=="ROUND_ROBIN" && leaders.size==1)leaders.first().teamId else null

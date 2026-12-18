@@ -5,7 +5,7 @@ import jakarta.validation.constraints.*
 import java.time.Instant
 import java.util.UUID
 
-enum class CompetitionType { ROUND_ROBIN, GROUP_LEAGUE, KNOCKOUT }
+enum class CompetitionType { ROUND_ROBIN, GROUP_LEAGUE, KNOCKOUT, GROUP_KNOCKOUT }
 data class TournamentInput(@field:NotBlank @field:Size(max=120) val name:String,
     @field:Size(max=80) val season:String="",val competitionType:CompetitionType=CompetitionType.ROUND_ROBIN,
     val format:MatchFormat=MatchFormat.T20,@field:Min(1) @field:Max(50) val overs:Int=20,

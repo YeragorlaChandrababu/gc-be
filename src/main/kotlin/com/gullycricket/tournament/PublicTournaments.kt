@@ -36,7 +36,7 @@ class PublicTournaments(private val db:JdbcTemplate) {
         page(limit,offset)
         val t=db.queryForList(projection+" WHERE t.visibility='PUBLIC' AND t.id=?",id).firstOrNull()?:missing()
         // Independently private matches expose no match IDs, scores, result, schedule or match status.
-        val fixtures=db.queryForList("""SELECT f.id,f.round_number,f.slot,f.group_number,h.name AS home,a.name AS away,
+        val fixtures=db.queryForList("""SELECT f.id,f.round_number,f.slot,f.group_number,f.phase,h.name AS home,a.name AS away,
             m.id AS public_match_id,m.status AS match_status,m.scheduled_start,r.outcome,w.name AS winner
             FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id
             LEFT JOIN matches m ON m.id=f.current_match_id AND m.visibility='PUBLIC'

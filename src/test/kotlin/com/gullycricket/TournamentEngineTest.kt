@@ -40,4 +40,15 @@ class TournamentEngineTest {
         val rows=StandingsEngine.calculate(t.map{LeagueTeam(it.id,"Team "+it.seed,1)},emptyList(),2,1)
         assertTrue(rows.all{it.rank==1 && it.netRunRate==null})
     }
+    @Test fun crossGroupQualificationRejectsAmbiguousRanks() {
+        val teams=teams(4)
+        fun row(i:Int,g:Int,rank:Int)=Standing(teams[i].id,"T$i",g,rank,1,1,0,0,2,10,6,5,6,BigDecimal("5"))
+        val standings=listOf(row(0,1,1),row(1,1,2),row(2,2,1),row(3,2,2))
+        val semis=TournamentEngine.crossGroupSemifinals(3,standings)
+        assertEquals(setOf(teams[0].id,teams[3].id),setOf(semis[0].home,semis[0].away))
+        assertEquals(setOf(teams[2].id,teams[1].id),setOf(semis[1].home,semis[1].away))
+        assertThrows(IllegalArgumentException::class.java){
+            TournamentEngine.crossGroupSemifinals(3,standings.map{if(it.group==1)it.copy(rank=1) else it})
+        }
+    }
 }

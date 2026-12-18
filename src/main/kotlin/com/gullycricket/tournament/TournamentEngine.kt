@@ -38,6 +38,13 @@ object TournamentEngine {
         }
         return bracket.chunked(2).mapIndexed{i,p->Pairing(1,i+1,1,seeded[p[0]-1].id,seeded[p[1]-1].id)}
     }
+    fun crossGroupSemifinals(round:Int,standings:List<Standing>):List<Pairing> {
+        val groups=standings.groupBy{it.group}
+        require(groups.keys==setOf(1,2))
+        fun qualified(group:Int,rank:Int):UUID=groups.getValue(group).filter{it.rank==rank}.single().teamId
+        return listOf(Pairing(round,1,1,qualified(1,1),qualified(2,2)),
+            Pairing(round,2,1,qualified(2,1),qualified(1,2)))
+    }
     fun nextRound(round:Int,winners:List<UUID>):List<Pairing> {
         require(winners.size>=2 && winners.size%2==0 && winners.distinct().size==winners.size)
         return winners.chunked(2).mapIndexed{i,p->Pairing(round+1,i+1,1,p[0],p[1])}
