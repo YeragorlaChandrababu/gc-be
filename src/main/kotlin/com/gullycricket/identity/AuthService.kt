@@ -147,6 +147,22 @@ class AuthService(private val db: JdbcTemplate, private val passwords: PasswordE
         db.query("SELECT id,device_label,created_at,expires_at FROM user_sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC",
             { rs, _ -> DeviceSession(rs.getObject("id",UUID::class.java),rs.getString("device_label"),rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("expires_at").toInstant(),rs.getObject("id",UUID::class.java)==principal.sessionId) }, principal.userId)
 
+    @Transactional
+    fun changePassword(principal:SessionPrincipal,current:String,replacement:String):Boolean {
+        if(current.length !in 1..128 || replacement.length !in 12..128 || lockUser(principal.userId)!="ACTIVE")return false
+        val active=db.query("SELECT id FROM user_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>now()",
+            {rs,_->rs.getObject(1)},principal.sessionId,principal.userId).isNotEmpty()
+        if(!active)return false
+        val hash=db.queryForObject("SELECT password_hash FROM credentials WHERE user_id=?",String::class.java,principal.userId)?:return false
+        if(!passwords.matches(current,hash))return false
+        db.update("UPDATE credentials SET password_hash=?,changed_at=now() WHERE user_id=?",passwords.encode(replacement),principal.userId)
+        db.update("UPDATE user_sessions SET revoked_at=now() WHERE user_id=? AND revoked_at IS NULL",principal.userId)
+        db.update("UPDATE account_tokens SET consumed_at=now() WHERE user_id=? AND purpose='PASSWORD_RESET' AND consumed_at IS NULL",principal.userId)
+        db.update("DELETE FROM identity_mail_jobs WHERE user_id=? AND purpose='PASSWORD_RESET'",principal.userId)
+        audit(principal.userId,"PASSWORD_CHANGED",principal.userId)
+        return true
+    }
+
     private fun lockUser(id: UUID): String? =
         db.query("SELECT status FROM users WHERE id=? FOR NO KEY UPDATE", { rs, _ -> rs.getString("status") }, id).firstOrNull()
 

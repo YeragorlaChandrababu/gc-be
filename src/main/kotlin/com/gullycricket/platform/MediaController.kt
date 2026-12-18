@@ -1,0 +1,82 @@
+package com.gullycricket.platform
+
+import com.gullycricket.identity.SessionPrincipal
+import com.gullycricket.identity.AuthRateLimiter
+import org.springframework.http.*
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.multipart.MultipartFile
+import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
+
+enum class PhotoResource(val table:String,val column:String) { PLAYER("players","player_id"),TEAM("teams","team_id"),VENUE("venues","venue_id") }
+data class PhotoInfo(val width:Int,val height:Int)
+@Service
+class MediaService(private val db:JdbcTemplate) {
+    private fun missing():Nothing=throw ResponseStatusException(HttpStatus.NOT_FOUND)
+    private fun authorize(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal,write:Boolean) {
+        if(write && db.query("SELECT id FROM organizations WHERE id=? FOR UPDATE",{rs,_->rs.getObject(1)},org).isEmpty())missing()
+        val role=db.query("SELECT role FROM organization_memberships WHERE organization_id=? AND user_id=?",{rs,_->rs.getString(1)},org,p.userId).firstOrNull()?:missing()
+        if(db.query("SELECT id FROM "+type.table+" WHERE organization_id=? AND id=?",{rs,_->rs.getObject(1)},org,id).isEmpty())missing()
+        if(write && role=="MEMBER") {
+            val own=type==PhotoResource.PLAYER && db.query("SELECT id FROM players WHERE organization_id=? AND id=? AND user_id=?",{rs,_->rs.getObject(1)},org,id,p.userId).isNotEmpty()
+            if(!own)throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+    }
+    private fun save(org:UUID?,id:UUID,column:String,p:SessionPrincipal,photo:NormalizedPhoto):PhotoInfo {
+        db.update("INSERT INTO resource_photos(id,organization_id,$column,image,width,height,uploaded_by) VALUES (?,?,?,?,?,?,?) ON CONFLICT($column) DO UPDATE SET image=excluded.image,width=excluded.width,height=excluded.height,uploaded_by=excluded.uploaded_by,updated_at=now()",
+            UUID.randomUUID(),org,id,photo.bytes,photo.width,photo.height,p.userId)
+        audit(p,id,"PHOTO_UPDATED")
+        return PhotoInfo(photo.width,photo.height)
+    }
+    private fun audit(p:SessionPrincipal,id:UUID,action:String) {
+        db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,'PHOTO_SUBJECT',?)",UUID.randomUUID(),p.userId,action,id)
+    }
+    @Transactional
+    fun put(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal,photo:NormalizedPhoto):PhotoInfo {
+        authorize(org,id,type,p,true);return save(org,id,type.column,p,photo)
+    }
+    @Transactional(readOnly=true)
+    fun get(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ByteArray {
+        authorize(org,id,type,p,false);return read(type.column,id)
+    }
+    @Transactional
+    fun remove(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal) {
+        authorize(org,id,type,p,true);delete(type.column,id,p)
+    }
+    @Transactional
+    fun putOwn(p:SessionPrincipal,photo:NormalizedPhoto)=save(null,p.userId,"user_id",p,photo)
+    fun getOwn(p:SessionPrincipal)=read("user_id",p.userId)
+    @Transactional
+    fun removeOwn(p:SessionPrincipal)=delete("user_id",p.userId,p)
+    private fun read(column:String,id:UUID):ByteArray=db.query("SELECT image FROM resource_photos WHERE $column=?",{rs,_->rs.getBytes(1)},id).firstOrNull()?:missing()
+    private fun delete(column:String,id:UUID,p:SessionPrincipal) {
+        if(db.update("DELETE FROM resource_photos WHERE $column=?",id)>0)audit(p,id,"PHOTO_REMOVED")
+    }
+}
+@RestController
+@RequestMapping("/api/v1")
+class MediaController(private val media:MediaService,private val rate:AuthRateLimiter) {
+    private fun normalize(file:MultipartFile,p:SessionPrincipal):NormalizedPhoto {
+        if(!rate.allow(p.userId.toString(),"photo-upload",10))throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
+        if(file.size !in 1L..ImageNormalizer.MAX_UPLOAD.toLong())throw ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE)
+        return try{ImageNormalizer.normalize(file.bytes)}catch(_:Exception){throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_IMAGE")}
+    }
+    private fun response(bytes:ByteArray):ResponseEntity<ByteArray> = ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
+        .header("Cache-Control","private, no-store").header("X-Content-Type-Options","nosniff").body(bytes)
+    @PutMapping("/users/me/photo",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun ownPut(@AuthenticationPrincipal p:SessionPrincipal,@RequestPart file:MultipartFile)=media.putOwn(p,normalize(file,p))
+    @GetMapping("/users/me/photo")
+    fun ownGet(@AuthenticationPrincipal p:SessionPrincipal)=response(media.getOwn(p))
+    @DeleteMapping("/users/me/photo") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun ownDelete(@AuthenticationPrincipal p:SessionPrincipal)=media.removeOwn(p)
+    @PutMapping("/organizations/{org}/photos/{type}/{id}",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun put(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestPart file:MultipartFile)=media.put(org,id,type,p,normalize(file,p))
+    @GetMapping("/organizations/{org}/photos/{type}/{id}")
+    fun get(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=response(media.get(org,id,type,p))
+    @DeleteMapping("/organizations/{org}/photos/{type}/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun remove(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=media.remove(org,id,type,p)
+}

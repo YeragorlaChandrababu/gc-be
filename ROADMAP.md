@@ -30,3 +30,5 @@ Batch 8: rebuildable finalized-match statistics, player/team records, format and
 Batch 8 adds reviewed player awards with revocation history, public tournament listings and sanitized fixture pages. Group playoffs, advanced scorecards, public player privacy controls, performance benchmarks and full end-to-end UI remain open.
 
 Batch 8 follow-up: two-group league-to-knockout competition, cross-group semifinals, approved winner progression and tie-safe qualification implemented. Arbitrary group counts/playoff seeds and formal tie-break adjudication remain pending.
+
+Batch 9: profile edits, theme preferences, password changes and private normalized account/player/team/venue photos. Public media consent and object storage remain open.
