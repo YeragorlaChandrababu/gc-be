@@ -1,6 +1,7 @@
 package com.gullycricket
 
 import com.gullycricket.cricket.*
+import com.gullycricket.platform.*
 import com.gullycricket.identity.AuthService
 import com.gullycricket.identity.SessionPrincipal
 import com.gullycricket.identity.Tokens
@@ -27,6 +28,10 @@ class CricketOrganizationIntegrationTest {
     @Autowired lateinit var db:JdbcTemplate
     @Autowired lateinit var auth:AuthService
     @Autowired lateinit var cricket:CricketService
+    @Autowired lateinit var notifications:NotificationService
+    @Autowired lateinit var audit:AuditService
+    @Autowired lateinit var profiles:ProfileService
+    @Autowired lateinit var media:MediaService
 
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
@@ -100,5 +105,36 @@ class CricketOrganizationIntegrationTest {
         val venue=cricket.createVenue(org,owner,VenueInput("Club ground","",Surface.TURF)).id
         assertTrue(cricket.venues(org,owner,50,0).any { it["id"]==venue })
         assertTrue(cricket.venues(other,owner,50,0).isEmpty())
+    }
+    @Test fun inboxProfileAndMediaIsolation() {
+        val owner=account();val member=account();val stranger=account()
+        val org=organization(owner)
+        val invite=cricket.invite(org,owner,InvitationInput(member.userId)).id
+        val inbox=notifications.inbox(member,50,0,false)
+        assertEquals(1L,inbox.unread)
+        assertEquals(invite,inbox.notifications.single()["resource_id"])
+        val note=inbox.notifications.single()["id"] as UUID
+        denied(HttpStatus.NOT_FOUND){notifications.read(stranger,note)}
+        notifications.read(member,note)
+        assertEquals(0L,notifications.inbox(member,50,0,false).unread)
+        cricket.decideInvitation(invite,member,DecisionInput(true))
+        val team=cricket.createTeam(org,owner,TeamInput("Photo team")).id
+        val bytes=java.io.ByteArrayOutputStream().also{javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8,8,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",it)}.toByteArray()
+        val photo=ImageNormalizer.normalize(bytes)
+        denied(HttpStatus.FORBIDDEN){media.put(org,team,PhotoResource.TEAM,member,photo)}
+        media.put(org,team,PhotoResource.TEAM,owner,photo)
+        assertArrayEquals(photo.bytes,media.get(org,team,PhotoResource.TEAM,member))
+        denied(HttpStatus.NOT_FOUND){media.get(org,team,PhotoResource.TEAM,stranger)}
+        media.remove(org,team,PhotoResource.TEAM,owner)
+        denied(HttpStatus.NOT_FOUND){media.get(org,team,PhotoResource.TEAM,member)}
+        assertEquals(ThemePreference.DARK,profiles.update(member,ProfileUpdate("New name","Bio",ThemePreference.DARK)).theme)
+        assertTrue(audit.organization(org,owner,50,0).any{it["action"]=="TEAM_CREATED"})
+        denied(HttpStatus.FORBIDDEN){audit.organization(org,member,50,0)}
+        assertTrue(audit.account(member,50,0).any{it["action"]=="PROFILE_UPDATED"})
+        notifications.setPreferences(stranger,NotificationPreferences(invitations=false))
+        cricket.invite(org,owner,InvitationInput(stranger.userId))
+        assertEquals(0L,notifications.inbox(stranger,50,0,false).unread)
+        assertTrue(auth.changePassword(member,"test-passphrase-12345","new-passphrase-12345"))
+        assertTrue(auth.sessions(member).isEmpty())
     }
 }

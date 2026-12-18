@@ -83,6 +83,11 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT,"/api/v1/users/me/profile","/api/v1/users/me/photo","/api/v1/organizations/*/photos/*/*").authenticated()
                     .requestMatchers(HttpMethod.DELETE,"/api/v1/users/me/photo","/api/v1/organizations/*/photos/*/*").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/users/me/password").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/users/me/notification-preferences","/api/v1/users/me/notifications","/api/v1/users/me/followed-matches",
+                        "/api/v1/users/me/security-activity","/api/v1/organizations/*/audit").authenticated()
+                    .requestMatchers(HttpMethod.PUT,"/api/v1/users/me/notification-preferences","/api/v1/users/me/followed-matches/*").authenticated()
+                    .requestMatchers(HttpMethod.DELETE,"/api/v1/users/me/followed-matches/*").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/users/me/notifications/*/read","/api/v1/users/me/notifications/read-all").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)
