@@ -1,0 +1,129 @@
+package com.gullycricket
+
+import com.gullycricket.competition.*
+import com.gullycricket.cricket.*
+import com.gullycricket.identity.AuthService
+import com.gullycricket.identity.SessionPrincipal
+import com.gullycricket.identity.Tokens
+import com.gullycricket.scoring.*
+import com.gullycricket.tournament.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.web.server.ResponseStatusException
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import java.time.Instant
+import java.util.UUID
+
+@Testcontainers
+@SpringBootTest(properties=["spring.datasource.password=test-only"])
+class TournamentIntegrationTest {
+    companion object {
+        @Container @ServiceConnection @JvmStatic
+        val postgres=PostgreSQLContainer<Nothing>("postgres:17-alpine")
+    }
+    @Autowired lateinit var db:JdbcTemplate
+    @Autowired lateinit var auth:AuthService
+    @Autowired lateinit var cricket:CricketService
+    @Autowired lateinit var matches:MatchService
+    @Autowired lateinit var tournaments:TournamentService
+    @Autowired lateinit var scoring:ScoringService
+    @Autowired lateinit var sync:SyncService
+    private fun account():SessionPrincipal {
+        val name="u_"+UUID.randomUUID().toString().replace("-","")
+        auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")
+        val user=requireNotNull(db.queryForObject("SELECT id FROM users WHERE username=?",UUID::class.java,name))
+        val token=Tokens.generate()
+        db.update("INSERT INTO account_tokens(id,user_id,purpose,token_hash,expires_at) VALUES (?,?,'EMAIL_VERIFICATION',?,now()+interval '1 hour')",UUID.randomUUID(),user,Tokens.hash(token))
+        assertTrue(auth.verify(token))
+        return requireNotNull(auth.authenticate(requireNotNull(auth.login(name,"test-passphrase-12345",null)).accessToken))
+    }
+    private fun denied(status:HttpStatus,action:()->Unit) {
+        assertEquals(status,assertThrows(ResponseStatusException::class.java){action()}.statusCode)
+    }
+    private data class Team(val id:UUID,val squad:UUID,val players:List<UUID>,val reserve:UUID)
+    private fun team(org:UUID,owner:SessionPrincipal,name:String):Team {
+        val id=cricket.createTeam(org,owner,TeamInput(name)).id
+        val players=(1..3).map{
+            val player=cricket.createPlayer(org,owner,PlayerInput("$name Player $it")).id
+            cricket.addRoster(org,id,owner,RosterInput(player,it));player
+        }
+        val squad=matches.createSquad(org,id,owner,SquadInput("$name squad","2027")).id
+        matches.replaceSquad(org,id,squad,owner,SquadPlayers(players.take(2)))
+        return Team(id,squad,players.take(2),players.last())
+    }
+    private fun invite(org:UUID,owner:SessionPrincipal,scorer:SessionPrincipal) {
+        val invite=cricket.invite(org,owner,InvitationInput(scorer.userId)).id
+        cricket.decideInvitation(invite,scorer,DecisionInput(true))
+    }
+    private fun play(org:UUID,id:UUID,owner:SessionPrincipal,scorer:SessionPrincipal,home:Team,away:Team) {
+        denied(HttpStatus.CONFLICT){matches.lineup(org,id,home.id,owner,LineupInput(listOf(home.players[0],home.reserve),captainId=home.players[0]))}
+        matches.lineup(org,id,home.id,owner,LineupInput(home.players,captainId=home.players[0]))
+        matches.lineup(org,id,away.id,owner,LineupInput(away.players,captainId=away.players[0]))
+        matches.assignOfficial(org,id,owner,OfficialInput(scorer.userId,OfficialRole.SCORER))
+        matches.ready(org,id,owner);matches.toss(org,id,owner,TossInput(home.id,TossDecision.BAT))
+        val rev=scoring.scorecard(org,id,owner).revision
+        sync.acquire(org,id,scorer,LeaseRequest(rev))
+        var receipt=scoring.start(org,id,scorer,StartInnings(UUID.randomUUID(),rev,home.players[0],home.players[1]))
+        receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(away.players[0],runs=1)))
+        repeat(5){receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(away.players[0])))}
+        receipt=scoring.start(org,id,scorer,StartInnings(UUID.randomUUID(),receipt.acceptedRevision,away.players[0],away.players[1]))
+        receipt=scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(home.players[0],runs=2)))
+        scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
+    }
+    @Test fun leagueUsesApprovedResultsAndFrozenSquads() {
+        val owner=account();val scorer=account();val outsider=account()
+        val org=cricket.createOrganization(owner,OrganizationInput("Tournament Club",OrganizationKind.CLUB)).id
+        invite(org,owner,scorer)
+        val a=team(org,owner,"A");val b=team(org,owner,"B")
+        val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
+        val t=tournaments.create(org,owner,TournamentInput("League",format=MatchFormat.CUSTOM,overs=1,teamSize=2)).id
+        denied(HttpStatus.NOT_FOUND){tournaments.detail(org,t,outsider)}
+        denied(HttpStatus.FORBIDDEN){tournaments.register(org,t,scorer,EntryInput(a.id,a.squad,1))}
+        tournaments.register(org,t,owner,EntryInput(a.id,a.squad,1))
+        tournaments.register(org,t,owner,EntryInput(b.id,b.squad,2))
+        denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
+        tournaments.review(org,t,a.id,owner,EntryReview(true));tournaments.review(org,t,b.id,owner,EntryReview(true))
+        tournaments.generate(org,t,owner)
+        denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
+        matches.replaceSquad(org,a.id,a.squad,owner,SquadPlayers(a.players+listOf(a.reserve)))
+        matches.replaceSquad(org,b.id,b.squad,owner,SquadPlayers(b.players+listOf(b.reserve)))
+        val f=tournaments.fixtures(org,t,owner,50,0).single()
+        val fixture=f["id"] as UUID
+        val start=Instant.parse("2027-02-01T10:00:00Z")
+        val schedule=FixtureSchedule(venue,start,start.plusSeconds(3600))
+        val cancelled=tournaments.schedule(org,t,fixture,owner,schedule).id
+        denied(HttpStatus.CONFLICT){tournaments.schedule(org,t,fixture,owner,schedule)}
+        matches.cancel(org,cancelled,owner,CancelInput("Weather"))
+        val match=tournaments.schedule(org,t,fixture,owner,schedule).id
+        assertEquals("TOURNAMENT",matches.details(org,match,owner)["kind"])
+        assertEquals(2,tournaments.attempts(org,t,fixture,owner).size)
+        denied(HttpStatus.CONFLICT){tournaments.finishLeague(org,t,owner)}
+        val home=if(f["home_team_id"]==a.id)a else b
+        val away=if(home.id==a.id)b else a
+        play(org,match,owner,scorer,home,away)
+        val rows=tournaments.standings(org,t,owner)
+        assertEquals(away.id,rows[0].teamId);assertEquals(2,rows[0].points)
+        assertEquals(1,rows[0].played);assertEquals(1,rows[1].lost)
+        tournaments.finishLeague(org,t,owner)
+        assertEquals(away.id,tournaments.detail(org,t,owner)["champion_team_id"])
+    }
+    @Test fun knockoutDoesNotAdvanceWithoutApprovedWinner() {
+        val owner=account()
+        val org=cricket.createOrganization(owner,OrganizationInput("Cup Club",OrganizationKind.CLUB)).id
+        val t=tournaments.create(org,owner,TournamentInput("Cup",competitionType=CompetitionType.KNOCKOUT,format=MatchFormat.CUSTOM,overs=1,teamSize=2)).id
+        (1..4).forEach{i->val team=team(org,owner,"Team $i")
+            tournaments.register(org,t,owner,EntryInput(team.id,team.squad,i))
+            tournaments.review(org,t,team.id,owner,EntryReview(true))}
+        tournaments.generate(org,t,owner)
+        assertEquals(2,tournaments.fixtures(org,t,owner,50,0).size)
+        denied(HttpStatus.CONFLICT){tournaments.advance(org,t,owner)}
+        denied(HttpStatus.BAD_REQUEST){tournaments.standings(org,t,owner)}
+    }
+}
