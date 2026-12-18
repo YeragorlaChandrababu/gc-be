@@ -41,3 +41,22 @@ All require bearer authentication. Paths are relative to /api/v1. For lists, lim
 | POST | /organizations/{org}/venues | name,address,surface |
 | GET | /organizations/{org}/venues | member |
 Creation endpoints return 201 with id. Decisions and role changes return 204. Unauthorized cross-organization resources return 404; insufficient role 403; conflicting state 409. Enum values in CricketModels.kt. Team, player and venue creation requires admin or owner.
+
+## Team delegation and match setup
+Prefix /api/v1/organizations/{org}; bearer authentication. Team roles: MANAGER, COACH, CAPTAIN, VICE_CAPTAIN. Match officials: SCORER, UMPIRE, REFEREE, COMMENTATOR.
+| Method | Path | Body |
+|---|---|---|
+| GET/POST | /teams/{team}/roles | POST userId,role |
+| DELETE | /teams/{team}/roles/{user}/{role} | none |
+| GET/POST | /teams/{team}/squads | POST name,season |
+| GET/PUT | /teams/{team}/squads/{id}/players | PUT playerIds array |
+| GET/POST | /matches | POST homeTeamId,awayTeamId,venueId,optional homeSquadId/awaySquadId,kind,format,overs,teamSize,scheduledStart,scheduledEnd |
+| GET | /matches/{id} | none |
+| GET | /matches/{id}/lineups | none |
+| PUT | /matches/{id}/lineups/{team} | playing,substitutes arrays of UUIDs,captainId,optional viceCaptainId |
+| GET/POST | /matches/{id}/officials | POST userId,role |
+| DELETE | /matches/{id}/officials/{user}/{role} | none |
+| POST | /matches/{id}/ready | none |
+| POST | /matches/{id}/toss | winnerTeamId,decision BAT or FIELD |
+| POST | /matches/{id}/cancel | reason |
+Dates use ISO-8601 UTC instants. Match format T5/T10/T20/ODI fixes overs; CUSTOM allows 1–50. This is limited-overs setup, not a full playing-conditions implementation. Scheduling currently supports FRIENDLY/PRACTICE. Matches lists paginated; squads limited to 100 pending full pagination. Scoring and result finalization not exposed.

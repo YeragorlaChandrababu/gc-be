@@ -14,3 +14,5 @@ Phase 1 initial scaffold and identity schema are committed; runtime verification
 Batch 2: native registration, email verification, login, opaque rotating tokens, password recovery and session APIs committed. CI, SMTP delivery, MFA, authorization and production abuse controls remain to verify or implement.
 
 Batch 3: organization membership, invitations, ownership transfer, independent players, reviewed claims, teams, roster history and venues implemented; verification, delegated roles, shared identities, squads and scheduling remain open.
+
+Batch 4: team delegation, season-labeled squads, match scheduling, venue/team overlap checks, lineup snapshots, officials, readiness, toss and cancellation. Scoring, tournament-specific squads, cross-org sharing and full lifecycle remain pending.
