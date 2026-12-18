@@ -1,8 +1,8 @@
 # Gully Cricket Pro — Backend
 
-Independent cricket management platform. Kotlin, Spring Boot, PostgreSQL, Flyway, REST and WebSockets. Firebase is optional for legacy identity migration, not a runtime dependency.
+Independent cricket management platform. Kotlin, Spring Boot, PostgreSQL, Flyway, REST and WebSockets. Firebase is not a runtime dependency.
 
-Client repository: [gc-fe](https://github.com/YeragorlaChandrababu/gc-fe). Legacy `fe-gc` is not modified.
+Client repository: [gc-fe](https://github.com/YeragorlaChandrababu/gc-fe).
 
 ## Delivery plan
 1. Project foundation, PostgreSQL, migrations, Docker and CI.
