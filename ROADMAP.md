@@ -26,3 +26,5 @@ Batch 6: public aggregate scorecards, authenticated live score WebSocket and sin
 Batch 7: tournament configuration, entries, squad snapshots, round-robin/group league and seeded knockout fixtures, match scheduling, standings and NRR, replay history, manual advancement/finalization. Group-to-playoff qualification, no-result adjudication, DLS, awards and public tournament APIs remain pending.
 
 Batch 8: rebuildable finalized-match statistics, player/team records, format and tournament filters, leaderboards and organization search. Awards and public tournament visibility schema added; endpoints and verification follow.
+
+Batch 8 adds reviewed player awards with revocation history, public tournament listings and sanitized fixture pages. Group playoffs, advanced scorecards, public player privacy controls, performance benchmarks and full end-to-end UI remain open.

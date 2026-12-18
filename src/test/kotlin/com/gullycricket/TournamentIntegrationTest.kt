@@ -7,6 +7,7 @@ import com.gullycricket.identity.SessionPrincipal
 import com.gullycricket.identity.Tokens
 import com.gullycricket.scoring.*
 import com.gullycricket.tournament.*
+import com.gullycricket.statistics.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -35,6 +36,9 @@ class TournamentIntegrationTest {
     @Autowired lateinit var tournaments:TournamentService
     @Autowired lateinit var scoring:ScoringService
     @Autowired lateinit var sync:SyncService
+    @Autowired lateinit var statistics:StatisticsService
+    @Autowired lateinit var awards:AwardService
+    @Autowired lateinit var publicTournaments:PublicTournaments
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")
@@ -111,8 +115,28 @@ class TournamentIntegrationTest {
         val rows=tournaments.standings(org,t,owner)
         assertEquals(away.id,rows[0].teamId);assertEquals(2,rows[0].points)
         assertEquals(1,rows[0].played);assertEquals(1,rows[1].lost)
+        val batter=statistics.player(org,away.players[0],owner,null,t)
+        assertEquals(2L,batter.runs);assertEquals(1L,batter.matches);assertNull(batter.battingAverage)
+        assertEquals(away.players[0],statistics.leaders(org,owner,StatMetric.RUNS,null,t,20,0).first().playerId)
+        assertEquals(1L,statistics.team(org,away.id,owner,null,t).won)
+        assertEquals(1,statistics.history(org,away.players[0],owner,20,0).size)
+        denied(HttpStatus.NOT_FOUND){statistics.player(org,away.players[0],outsider,null,t)}
+        denied(HttpStatus.CONFLICT){awards.grant(org,t,owner,AwardType.PLAYER_OF_TOURNAMENT,AwardInput(away.players[0],"Not finalized"))}
+        denied(HttpStatus.CONFLICT){awards.grant(org,match,owner,AwardType.PLAYER_OF_MATCH,AwardInput(away.reserve,"Not selected"))}
+        val award=awards.grant(org,match,owner,AwardType.PLAYER_OF_MATCH,AwardInput(away.players[0],"Winning chase")).id
+        denied(HttpStatus.CONFLICT){awards.grant(org,match,owner,AwardType.PLAYER_OF_MATCH,AwardInput(away.players[0],"Duplicate"))}
+        awards.revoke(org,award,owner,RevokeAward("Review"))
+        assertNotNull(awards.list(org,match,owner,AwardType.PLAYER_OF_MATCH).single()["revoked_at"])
         tournaments.finishLeague(org,t,owner)
         assertEquals(away.id,tournaments.detail(org,t,owner)["champion_team_id"])
+        awards.grant(org,t,owner,AwardType.PLAYER_OF_TOURNAMENT,AwardInput(away.players[0],"Tournament performance"))
+        denied(HttpStatus.NOT_FOUND){publicTournaments.detail(t,50,0)}
+        publicTournaments.visibility(org,t,owner,TournamentVisibility(true))
+        val publicFixture=(publicTournaments.detail(t,50,0)["fixtures"] as List<*>).single() as Map<*,*>
+        assertNull(publicFixture["public_match_id"])
+        assertNull(publicFixture["winner"])
+        publicTournaments.visibility(org,t,owner,TournamentVisibility(false))
+        denied(HttpStatus.NOT_FOUND){publicTournaments.detail(t,50,0)}
     }
     @Test fun knockoutDoesNotAdvanceWithoutApprovedWinner() {
         val owner=account()
