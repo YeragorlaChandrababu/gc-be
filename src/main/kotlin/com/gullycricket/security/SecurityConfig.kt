@@ -1,32 +1,63 @@
 package com.gullycricket.security
 
+import com.gullycricket.identity.AuthService
+import jakarta.servlet.FilterChain
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
+import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer
-import org.springframework.http.HttpStatus
 import org.springframework.security.web.authentication.HttpStatusEntryPoint
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+import org.springframework.web.filter.OncePerRequestFilter
 
 @Configuration
+@EnableScheduling
 class SecurityConfig {
     @Bean
-    fun passwordEncoder(): PasswordEncoder =
-        Argon2PasswordEncoder(16, 32, 1, 19456, 2)
+    fun passwordEncoder(): PasswordEncoder = Argon2PasswordEncoder(16,32,1,19456,2)
 
     @Bean
-    fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
+    fun securityFilterChain(http: HttpSecurity, auth: AuthService): SecurityFilterChain {
         http.sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
-            .formLogin { it.disable() }
-            .httpBasic { it.disable() }
-            .logout { it.disable() }
+            .formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .requestCache { it.disable() }
+            // Only explicit bearer headers are accepted; cookies and form login are not authentication mechanisms.
+            .csrf { it.ignoringRequestMatchers("/api/v1/**") }
             .exceptionHandling { it.authenticationEntryPoint(HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)) }
-            .authorizeHttpRequests { it.requestMatchers("/actuator/health").permitAll().anyRequest().denyAll() }
-        // CSRF remains enabled until a bearer-only API security policy is implemented.
+            .authorizeHttpRequests {
+                it.requestMatchers(HttpMethod.GET,"/actuator/health").permitAll()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/refresh",
+                        "/api/v1/auth/verify-email","/api/v1/auth/resend-verification","/api/v1/auth/forgot-password","/api/v1/auth/reset-password").permitAll()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/users/me","/api/v1/sessions").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/auth/logout").authenticated()
+                    .requestMatchers(HttpMethod.DELETE,"/api/v1/sessions","/api/v1/sessions/*").authenticated()
+                    .anyRequest().denyAll()
+            }
+            .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)
         return http.build()
+    }
+}
+
+private class BearerFilter(private val auth: AuthService): OncePerRequestFilter() {
+    override fun doFilterInternal(request: HttpServletRequest,response: HttpServletResponse,chain: FilterChain) {
+        val header = request.getHeader("Authorization")
+        if (header != null && header.startsWith("Bearer ",ignoreCase=true)) {
+            auth.authenticate(header.substring(7))?.let { principal ->
+                val context = SecurityContextHolder.createEmptyContext()
+                context.authentication = UsernamePasswordAuthenticationToken.authenticated(principal,null,emptyList())
+                SecurityContextHolder.setContext(context)
+            }
+        }
+        chain.doFilter(request,response)
     }
 }

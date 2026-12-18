@@ -10,3 +10,5 @@
 - [ ] 9 Android contracts, integration and end-to-end tests.
 - [ ] 10 Production hardening, HTTPS, automated backups, tested restoration and deployment.
 Phase 1 initial scaffold and identity schema are committed; runtime verification, CI and full deployment acceptance remain open.
+
+Batch 2: native registration, email verification, login, opaque rotating tokens, password recovery and session APIs committed. CI, SMTP delivery, MFA, authorization and production abuse controls remain to verify or implement.
