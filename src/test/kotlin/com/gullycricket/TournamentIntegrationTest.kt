@@ -128,6 +128,19 @@ class TournamentIntegrationTest {
         assertEquals("WIN",notice["outcome"])
         assertNotNull(notice["winner"])
         assertNull(notice["public_match_id"])
+        assertEquals(org,notice["member_org_id"])
+        assertEquals(org,notifications.follows(owner,50,0).single()["member_org_id"])
+        val scoped=audit.organization(org,owner,50,0,"MATCH")
+        assertTrue(scoped.isNotEmpty() && scoped.all{it["resource_type"]=="MATCH"})
+        denied(HttpStatus.BAD_REQUEST){audit.organization(org,owner,50,0,"bad filter")}
+        val revision=scoring.scorecard(org,match,owner).revision
+        sync.visibility(org,match,owner,VisibilityRequest(true,revision))
+        notifications.follow(outsider,match)
+        val visible=notifications.follows(outsider,50,0).single()
+        assertEquals(match,visible["public_match_id"])
+        assertNull(visible["member_org_id"])
+        sync.visibility(org,match,owner,VisibilityRequest(false,revision+1))
+        assertTrue(notifications.follows(outsider,50,0).isEmpty())
         assertNull(notifications.follows(owner,50,0).single()["public_match_id"])
         denied(HttpStatus.NOT_FOUND){notifications.read(outsider,notice["id"] as UUID)}
         notifications.read(owner,notice["id"] as UUID)

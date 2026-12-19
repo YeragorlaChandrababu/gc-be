@@ -19,8 +19,9 @@ class AuditService(private val db:JdbcTemplate) {
             AND action IN ('ACCOUNT_REGISTERED','EMAIL_VERIFIED','LOGIN','PASSWORD_RESET','PASSWORD_CHANGED','REFRESH_REPLAY','SESSION_REVOKED','PROFILE_UPDATED')
             ORDER BY occurred_at DESC,id LIMIT ? OFFSET ?""",p.userId,limit,offset)
     }
-    fun organization(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
+    fun organization(org:UUID,p:SessionPrincipal,limit:Int,offset:Int,resourceType:String?=null):List<Map<String,Any>> {
         page(limit,offset)
+        if(resourceType!=null && !Regex("[A-Z_]{1,40}").matches(resourceType))throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         val role=db.query("SELECT role FROM organization_memberships WHERE organization_id=? AND user_id=?",{rs,_->rs.getString(1)},org,p.userId).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
         if(role=="MEMBER")throw ResponseStatusException(HttpStatus.FORBIDDEN)
@@ -39,7 +40,8 @@ class AuditService(private val db:JdbcTemplate) {
             UNION ALL SELECT 'AWARD',id FROM cricket_awards WHERE organization_id=?
         ) SELECT a.id,a.actor_id,a.action,a.resource_type,a.resource_id,a.occurred_at
           FROM audit_events a JOIN resources r ON r.kind=a.resource_type AND r.id=a.resource_id
-          ORDER BY a.occurred_at DESC,a.id LIMIT ? OFFSET ?""",org,org,org,org,org,org,org,org,org,org,org,limit,offset)
+          WHERE (CAST(? AS text) IS NULL OR a.resource_type=?)
+          ORDER BY a.occurred_at DESC,a.id LIMIT ? OFFSET ?""",org,org,org,org,org,org,org,org,org,org,org,resourceType,resourceType,limit,offset)
     }
 }
 @RestController
@@ -48,5 +50,5 @@ class AuditController(private val s:AuditService) {
     @GetMapping("/users/me/security-activity")
     fun account(@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int)=s.account(p,limit,offset)
     @GetMapping("/organizations/{org}/audit")
-    fun organization(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int)=s.organization(org,p,limit,offset)
+    fun organization(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int,@RequestParam(required=false) resourceType:String?)=s.organization(org,p,limit,offset,resourceType)
 }

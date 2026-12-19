@@ -32,7 +32,10 @@ class FoundationIntegrationTest {
 
     @Test fun healthAndDefaultDeny() {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk)
-        mvc.perform(get("/api/v1/users")).andExpect(status().isUnauthorized)
+        val denied=mvc.perform(get("/api/v1/users").header("X-Request-ID","untrusted")).andExpect(status().isUnauthorized).andReturn()
+        val first=java.util.UUID.fromString(requireNotNull(denied.response.getHeader("X-Request-ID")))
+        val ok=mvc.perform(get("/api/v1/public/matches")).andExpect(status().isOk).andReturn()
+        assertTrue(first!=java.util.UUID.fromString(requireNotNull(ok.response.getHeader("X-Request-ID"))))
     }
     @Test fun migrationApplied() {
         assertTrue(jdbc.queryForObject("select count(*) from users", Long::class.java) == 0L)

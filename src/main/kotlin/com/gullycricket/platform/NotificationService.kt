@@ -33,6 +33,7 @@ class NotificationService(private val db:JdbcTemplate) {
             SELECT n.id,n.kind,n.resource_id,n.created_at,n.read_at,
                 h.name AS home,a.name AS away,w.name AS winner,r.outcome,r.margin,r.margin_unit,
                 CASE WHEN m.visibility='PUBLIC' THEN m.id END AS public_match_id,
+                CASE WHEN m.visibility<>'PUBLIC' THEN m.organization_id END AS member_org_id,
                 o.name AS organization_name,i.status AS invitation_status,c.status AS claim_status
             FROM notifications n
             LEFT JOIN matches m ON n.kind='MATCH_RESULT' AND m.id=n.resource_id
@@ -68,7 +69,7 @@ class NotificationService(private val db:JdbcTemplate) {
     fun follows(p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset)
         return db.queryForList("""SELECT m.id,h.name AS home,a.name AS away,m.status,m.revision,m.scheduled_start,
-            CASE WHEN m.visibility='PUBLIC' THEN m.id END AS public_match_id,w.name AS winner,r.outcome,r.margin,r.margin_unit
+            CASE WHEN m.visibility='PUBLIC' THEN m.id END AS public_match_id,CASE WHEN m.visibility<>'PUBLIC' THEN m.organization_id END AS member_org_id,w.name AS winner,r.outcome,r.margin,r.margin_unit
             FROM followed_matches f JOIN matches m ON m.id=f.match_id JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
             LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
             WHERE f.user_id=? AND (m.visibility='PUBLIC' OR EXISTS(SELECT 1 FROM organization_memberships om WHERE om.organization_id=m.organization_id AND om.user_id=f.user_id))
