@@ -5,6 +5,9 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -37,3 +40,46 @@ jobs:
           export GC_BACKUP_DIR="$RUNNER_TEMP/gc-backups"
           bash scripts/backup.sh
           bash scripts/verify-latest-backup.sh
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            image_id="$(docker inspect --format '{{.Image}}' "$(docker compose ps -q api)")"
+            docker tag "$image_id" gc-be:verified
+            docker save -o "$RUNNER_TEMP/gc-be-image.tar" gc-be:verified
+          fi
+      - name: Upload verified container image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-backend-image
+          path: ${{ runner.temp }}/gc-be-image.tar
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 3
+          overwrite: true
+
+  publish:
+    name: Publish verified image to GHCR
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download verified container image
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-backend-image
+          path: ${{ runner.temp }}
+      - name: Publish commit and main tags
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load -i "$RUNNER_TEMP/gc-be-image.tar"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          docker tag gc-be:verified "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+          docker tag gc-be:verified "$image:main"
+          docker push "$image:main"
