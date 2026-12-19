@@ -20,12 +20,20 @@ class RequestDiagnostics : OncePerRequestFilter() {
         val id=UUID.randomUUID().toString()
         response.setHeader("X-Request-ID",id)
         val start=System.nanoTime()
-        val area=when(request.requestURI.substringAfter("/api/v1/","").substringBefore('/')){
+        val segments=request.requestURI.substringAfter("/api/v1/","").split('/')
+        val method=request.method.takeIf { it in setOf("GET","POST","PUT","PATCH","DELETE","OPTIONS","HEAD") } ?: "OTHER"
+        val area=when {
+            request.requestURI.startsWith("/ws/")->"live"
+            "tournaments" in segments->"tournament"
+            "matches" in segments->"match"
+            "photo" in segments || "photos" in segments->"media"
+            else->when(segments.first()){
             "auth","sessions"->"identity"
             "organizations"->"organization"
             "users"->"account"
             "public"->"public"
-            else->if(request.requestURI.startsWith("/ws/"))"live" else "other"
+            else->"other"
+            }
         }
         var failed=true
         try{
@@ -34,8 +42,13 @@ class RequestDiagnostics : OncePerRequestFilter() {
         }finally{
             val elapsed=(System.nanoTime()-start)/1_000_000
             val status=if(failed && response.status<400)500 else response.status
-            if(status>=400 || elapsed>=2000){
-                log.warn("gc_request requestId={} area={} status={} elapsedMs={}",id,area,status,elapsed)
+            val code=response.getHeader("X-Error-Code") ?: "-"
+            val event="gc_request requestId={} method={} area={} status={} code={} elapsedMs={}"
+            when {
+                status>=500 -> log.error(event,id,method,area,status,code,elapsed)
+                status>=400 || elapsed>=2000 -> log.warn(event,id,method,area,status,code,elapsed)
+                method!="GET" && method!="HEAD" && method!="OPTIONS" -> log.info(event,id,method,area,status,code,elapsed)
+                else -> log.debug(event,id,method,area,status,code,elapsed)
             }
         }
     }

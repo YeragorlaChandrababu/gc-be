@@ -44,10 +44,19 @@ class FoundationIntegrationTest {
             .content("{broken-private-data")).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
             .andExpect(jsonPath("$.message").isNotEmpty()).andReturn().response
+        assertTrue(result.getHeader("X-Error-Code")=="INVALID_REQUEST")
         assertTrue(!result.contentAsString.contains("private-data"))
         assertTrue(result.contentAsString.contains(requireNotNull(result.getHeader("X-Request-ID"))))
         mvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("INVALID_SESSION"))
+    }
+    @Test fun validationAndInvalidCredentialsHaveDistinctCodes() {
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+            .content("""{"identifier":"","password":""}"""))
+            .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+            .content("""{"identifier":"unknown-example","password":"not-a-valid-password"}"""))
+            .andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
     }
     @Test fun migrationApplied() {
         assertTrue(jdbc.queryForObject("select count(*) from users", Long::class.java) == 0L)

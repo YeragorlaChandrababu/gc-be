@@ -44,6 +44,7 @@ fun apiProblem(status: Int, reason: String?, response: HttpServletResponse): Map
         in 500..599 -> "SERVER_ERROR"
         else -> "REQUEST_FAILED"
     }
+    response.setHeader("X-Error-Code", code)
     return mapOf("code" to code, "message" to messages.getValue(code),
         "requestId" to response.getHeader("X-Request-ID").orEmpty())
 }
