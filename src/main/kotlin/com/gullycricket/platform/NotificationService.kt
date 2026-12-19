@@ -29,7 +29,20 @@ class NotificationService(private val db:JdbcTemplate) {
     fun inbox(p:SessionPrincipal,limit:Int,offset:Int,unreadOnly:Boolean):Inbox {
         page(limit,offset)
         val filter=if(unreadOnly)" AND n.read_at IS NULL" else ""
-        val rows=db.queryForList("SELECT n.id,n.kind,n.resource_id,n.created_at,n.read_at FROM notifications n WHERE n.user_id=? AND $visible"+filter+" ORDER BY n.created_at DESC,n.id LIMIT ? OFFSET ?",p.userId,limit,offset)
+        val rows=db.queryForList("""
+            SELECT n.id,n.kind,n.resource_id,n.created_at,n.read_at,
+                h.name AS home,a.name AS away,w.name AS winner,r.outcome,r.margin,r.margin_unit,
+                CASE WHEN m.visibility='PUBLIC' THEN m.id END AS public_match_id,
+                o.name AS organization_name,i.status AS invitation_status,c.status AS claim_status
+            FROM notifications n
+            LEFT JOIN matches m ON n.kind='MATCH_RESULT' AND m.id=n.resource_id
+            LEFT JOIN teams h ON h.id=m.home_team_id LEFT JOIN teams a ON a.id=m.away_team_id
+            LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
+            LEFT JOIN organization_invitations i ON n.kind='INVITATION' AND i.id=n.resource_id AND i.invited_user_id=n.user_id
+            LEFT JOIN organizations o ON o.id=i.organization_id
+            LEFT JOIN player_claims c ON n.kind='CLAIM_REVIEW' AND c.id=n.resource_id AND c.claimant_id=n.user_id
+            WHERE n.user_id=? AND $visible $filter ORDER BY n.created_at DESC,n.id LIMIT ? OFFSET ?
+        """.trimIndent(),p.userId,limit,offset)
         val unread=db.queryForObject("SELECT count(*) FROM notifications n WHERE n.user_id=? AND n.read_at IS NULL AND $visible",Long::class.java,p.userId)?:0L
         return Inbox(rows,unread)
     }
@@ -54,8 +67,10 @@ class NotificationService(private val db:JdbcTemplate) {
     }
     fun follows(p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset)
-        return db.queryForList("""SELECT m.id,h.name AS home,a.name AS away,m.status,m.revision,m.scheduled_start
+        return db.queryForList("""SELECT m.id,h.name AS home,a.name AS away,m.status,m.revision,m.scheduled_start,
+            CASE WHEN m.visibility='PUBLIC' THEN m.id END AS public_match_id,w.name AS winner,r.outcome,r.margin,r.margin_unit
             FROM followed_matches f JOIN matches m ON m.id=f.match_id JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
+            LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
             WHERE f.user_id=? AND (m.visibility='PUBLIC' OR EXISTS(SELECT 1 FROM organization_memberships om WHERE om.organization_id=m.organization_id AND om.user_id=f.user_id))
             ORDER BY f.created_at DESC,m.id LIMIT ? OFFSET ?""",p.userId,limit,offset)
     }

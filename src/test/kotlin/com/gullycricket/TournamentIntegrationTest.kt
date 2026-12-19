@@ -6,6 +6,8 @@ import com.gullycricket.identity.AuthService
 import com.gullycricket.identity.SessionPrincipal
 import com.gullycricket.identity.Tokens
 import com.gullycricket.scoring.*
+import com.gullycricket.platform.NotificationService
+import com.gullycricket.platform.AuditService
 import com.gullycricket.tournament.*
 import com.gullycricket.statistics.*
 import org.junit.jupiter.api.Assertions.*
@@ -37,6 +39,8 @@ class TournamentIntegrationTest {
     @Autowired lateinit var scoring:ScoringService
     @Autowired lateinit var sync:SyncService
     @Autowired lateinit var statistics:StatisticsService
+    @Autowired lateinit var notifications:NotificationService
+    @Autowired lateinit var audit:AuditService
     @Autowired lateinit var awards:AwardService
     @Autowired lateinit var publicTournaments:PublicTournaments
     private fun account():SessionPrincipal {
@@ -115,7 +119,22 @@ class TournamentIntegrationTest {
         denied(HttpStatus.CONFLICT){tournaments.finishLeague(org,t,owner)}
         val home=if(f["home_team_id"]==a.id)a else b
         val away=if(home.id==a.id)b else a
+        notifications.follow(owner,match)
+        denied(HttpStatus.NOT_FOUND){notifications.follow(outsider,match)}
         play(org,match,owner,scorer,home,away)
+        val inbox=notifications.inbox(owner,50,0,true)
+        val notice=inbox.notifications.single{it["kind"]=="MATCH_RESULT"}
+        assertEquals(match,notice["resource_id"])
+        assertEquals("WIN",notice["outcome"])
+        assertNotNull(notice["winner"])
+        assertNull(notice["public_match_id"])
+        assertNull(notifications.follows(owner,50,0).single()["public_match_id"])
+        denied(HttpStatus.NOT_FOUND){notifications.read(outsider,notice["id"] as UUID)}
+        notifications.read(owner,notice["id"] as UUID)
+        assertEquals(0L,notifications.inbox(owner,50,0,true).unread)
+        assertTrue(audit.organization(org,owner,50,0).isNotEmpty())
+        denied(HttpStatus.FORBIDDEN){audit.organization(org,scorer,50,0)}
+        denied(HttpStatus.NOT_FOUND){audit.organization(org,outsider,50,0)}
         val completedProgress=tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>
         assertEquals(1L,completedProgress["total"])
         assertEquals(1L,completedProgress["resolved"])
