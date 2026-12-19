@@ -36,3 +36,5 @@ Batch 9: profile edits, theme preferences, password changes and private normaliz
 Batch 9 adds transactional in-app notifications, user preferences, followed matches, own security activity and organization audit reports. Push notifications, account deletion/suspension workflow, global moderation and retention policies remain pending.
 
 Batch 15 production foundation: Caddy HTTPS compose overlay, SMTP configuration, atomic checksummed PostgreSQL backup scripts, daily systemd timer, weekly isolated restoration verification and deployment/recovery runbooks. Actual host installation, off-host encrypted backup, alerting, load/security checks remain pending.
+
+Batch 16: public scorecard adds aggregate wide/no-ball/bye/leg-bye totals to existing innings projections; no player identifiers, names, or private scoring events are exposed. Integration coverage checks extras against an approved match.

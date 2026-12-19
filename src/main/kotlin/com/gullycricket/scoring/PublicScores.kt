@@ -14,7 +14,7 @@ import java.time.Instant
 data class PublicMatch(val id:UUID,val home:String,val away:String,val venue:String,
     val format:String,val overs:Int,val scheduledStart:Instant,val status:String,val revision:Long)
 data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val wickets:Int,val legalBalls:Int,
-    val target:Int?,val complete:Boolean)
+    val target:Int?,val complete:Boolean,val wides:Int=0,val noBalls:Int=0,val byes:Int=0,val legByes:Int=0)
 data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val marginUnit:String?)
 data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?)
 @Service
@@ -38,7 +38,7 @@ class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper) {
         val m=db.query(projection+" WHERE m.visibility='PUBLIC' AND m.id=?",{rs,_->row(rs)},id).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
         val innings=db.query("SELECT i.state::text,t.name FROM match_innings i JOIN teams t ON t.id=CAST(i.state->>'battingTeam' AS uuid) WHERE i.match_id=? ORDER BY i.number",
-            {rs,_->val s=json.readValue(rs.getString(1),InningsState::class.java);PublicInnings(s.number,rs.getString(2),s.runs,s.wickets,s.legalBalls,s.target,s.complete)},id)
+            {rs,_->val s=json.readValue(rs.getString(1),InningsState::class.java);PublicInnings(s.number,rs.getString(2),s.runs,s.wickets,s.legalBalls,s.target,s.complete,s.wides,s.noBalls,s.byes,s.legByes)},id)
         val result=db.query("SELECT r.outcome,t.name,r.margin,r.margin_unit FROM match_results r LEFT JOIN teams t ON t.id=r.winner_team_id WHERE r.match_id=?",
             {rs,_->PublicResult(rs.getString("outcome"),rs.getString("name"),rs.getInt("margin"),rs.getString("margin_unit"))},id).firstOrNull()
         return PublicScorecard(m,innings,result)

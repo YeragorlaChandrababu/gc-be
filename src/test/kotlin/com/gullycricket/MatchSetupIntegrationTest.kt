@@ -131,29 +131,38 @@ class MatchSetupIntegrationTest {
         val lease=sync.acquire(org,id,alternate,LeaseRequest(receipt.acceptedRevision,1,"Device change"))
         assertEquals(2L,lease.generation)
         denied(HttpStatus.CONFLICT){scoring.record(org,id,scorer,RecordDelivery(UUID.randomUUID(),lease.matchRevision,Delivery(a[0])))}
-        val commands=(0..5).map{index->RecordDelivery(UUID.randomUUID(),lease.matchRevision+index,Delivery(a[0],runs=if(index==0)1 else 0))}
+        val wide=RecordDelivery(UUID.randomUUID(),lease.matchRevision,Delivery(a[0],type=DeliveryType.WIDE,runKind=RunKind.WIDE))
+        val commands=listOf(wide)+(0..5).map{index->RecordDelivery(UUID.randomUUID(),lease.matchRevision+index+1,Delivery(a[0],runs=if(index==0)1 else 0))}
         val invalid=commands.take(1)+commands[1].copy(expectedRevision=lease.matchRevision)
         denied(HttpStatus.CONFLICT){sync.batch(org,id,alternate,BatchRequest(invalid))}
         assertEquals(0,scoring.scorecard(org,id,owner).innings[0].runs)
         val batch=sync.batch(org,id,alternate,BatchRequest(commands))
-        assertEquals(6,batch.acknowledged.size)
+        assertEquals(7,batch.acknowledged.size)
         assertEquals(batch.acknowledged,sync.batch(org,id,alternate,BatchRequest(commands)).acknowledged)
         receipt=Receipt(commands.last().eventId,batch.acknowledged.last().acceptedRevision,batch.scorecard)
         assertEquals("INNINGS_BREAK",receipt.scorecard.status)
         receipt=scoring.start(org,id,alternate,StartInnings(UUID.randomUUID(),receipt.acceptedRevision,a[0],a[1]))
-        assertEquals(2,receipt.scorecard.innings[1].target)
-        receipt=scoring.record(org,id,alternate,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(h[0],runs=2)))
+        assertEquals(3,receipt.scorecard.innings[1].target)
+        receipt=scoring.record(org,id,alternate,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(h[0],runs=3)))
         assertEquals("AWAITING_RESULT_APPROVAL",receipt.scorecard.status)
         assertEquals(away,receipt.scorecard.result?.winnerTeamId)
         denied(HttpStatus.FORBIDDEN){scoring.approve(org,id,scorer,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))}
         receipt=scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
         assertTrue(receipt.scorecard.finalized)
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision))
-        assertEquals("Away XI",publicScores.scorecard(id).result?.winner)
+        val publicCard=publicScores.scorecard(id)
+        assertEquals("Away XI",publicCard.result?.winner)
+        assertEquals(2,publicCard.innings[0].runs)
+        assertEquals(6,publicCard.innings[0].legalBalls)
+        assertEquals(1,publicCard.innings[0].wides)
+        assertEquals(0,publicCard.innings[0].noBalls)
+        assertEquals(0,publicCard.innings[0].byes)
+        assertEquals(0,publicCard.innings[0].legByes)
+        assertEquals(3,publicCard.innings[1].target)
         sync.visibility(org,id,owner,VisibilityRequest(false,receipt.acceptedRevision+1))
         denied(HttpStatus.NOT_FOUND){publicScores.scorecard(id)}
         denied(HttpStatus.CONFLICT){scoring.undo(org,id,alternate,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision+2,"Too late"))}
-        assertEquals(12,scoring.events(org,id,owner,0,100).size)
+        assertEquals(13,scoring.events(org,id,owner,0,100).size)
         assertEquals(1L,db.queryForObject("SELECT count(*) FROM match_results WHERE match_id=?",Long::class.java,id))
     }
 }
