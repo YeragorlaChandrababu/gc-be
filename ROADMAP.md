@@ -38,3 +38,5 @@ Batch 9 adds transactional in-app notifications, user preferences, followed matc
 Batch 15 production foundation: Caddy HTTPS compose overlay, SMTP configuration, atomic checksummed PostgreSQL backup scripts, daily systemd timer, weekly isolated restoration verification and deployment/recovery runbooks. Actual host installation, off-host encrypted backup, alerting, load/security checks remain pending.
 
 Batch 16: public scorecard adds aggregate wide/no-ball/bye/leg-bye totals to existing innings projections; no player identifiers, names, or private scoring events are exposed. Integration coverage checks extras against an approved match.
+
+Batch 17: authenticated, revision-consistent report endpoint with effective-delivery commentary, per-over runs and wickets, fall of wickets and partnerships; excludes undone deliveries and uses persisted scoring states. Recent commentary bounded to 100 per innings; pathological journals above 10,000 effective events require a future paginated reporting path. No schema or deployment changes.

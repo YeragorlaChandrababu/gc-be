@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.gullycricket.identity.SessionPrincipal
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowCallbackHandler
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.annotation.Isolation
@@ -52,6 +53,33 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun scorecard(org:UUID,id:UUID,p:SessionPrincipal):Scorecard {
         role(org,p);return card(id,match(org,id))
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun report(org:UUID,id:UUID,p:SessionPrincipal,recentLimit:Int):MatchReport {
+        role(org,p)
+        val m=match(org,id)
+        if(recentLimit !in 1..100)fail(HttpStatus.BAD_REQUEST,"INVALID_REPORT_LIMIT")
+        val builders=linkedMapOf<Int,InningsReportBuilder>()
+        var count=0
+        // Exclude the compensating UNDO records AND their reversed delivery targets.
+        // A bounded query avoids pathological journals with unbounded illegal deliveries.
+        db.query("""
+            SELECT e.kind,e.innings_number,e.request::text,e.state_after::text
+            FROM scoring_events e
+            WHERE e.match_id=? AND e.kind IN ('START','DELIVERY')
+              AND NOT EXISTS (SELECT 1 FROM scoring_events u WHERE u.match_id=e.match_id AND u.reverses_event_id=e.event_id)
+            ORDER BY e.revision LIMIT 10001
+        """.trimIndent(),RowCallbackHandler { rs ->
+            if(++count>10000)fail(HttpStatus.UNPROCESSABLE_ENTITY,"REPORT_JOURNAL_TOO_LARGE")
+            val state=json.readValue(rs.getString("state_after"),InningsState::class.java)
+            val number=rs.getInt("innings_number")
+            if(rs.getString("kind")=="START")builders[number]=InningsReportBuilder(state,recentLimit)
+            else{
+                val delivery=json.readValue(rs.getString("request"),RecordDelivery::class.java).delivery
+                requireNotNull(builders[number]).delivery(delivery,state)
+            }
+        },id)
+        return MatchReport(id,(m["revision"] as Number).toLong(),m["status"] as String,builders.values.map{it.report()})
     }
     @Transactional(readOnly=true)
     fun events(org:UUID,id:UUID,p:SessionPrincipal,after:Long,limit:Int):List<EventView> {

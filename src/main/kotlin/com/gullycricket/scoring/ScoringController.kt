@@ -10,6 +10,9 @@ import java.util.UUID
 class ScoringController(private val scoring:ScoringService) {
     @GetMapping("/scorecard")
     fun scorecard(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=scoring.scorecard(org,id,p)
+    @GetMapping("/report")
+    fun report(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,
+        @RequestParam(defaultValue="60") recentLimit:Int)=scoring.report(org,id,p,recentLimit)
     @GetMapping("/events")
     fun events(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,
         @RequestParam(defaultValue="0") after:Long,@RequestParam(defaultValue="100") limit:Int)=scoring.events(org,id,p,after,limit)

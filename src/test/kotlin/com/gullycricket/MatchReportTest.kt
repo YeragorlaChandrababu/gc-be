@@ -1,0 +1,33 @@
+package com.gullycricket
+
+import com.gullycricket.scoring.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import java.util.UUID
+
+class MatchReportTest {
+    @Test fun wicketsPartnershipsAndIllegalBallsUseEffectiveSnapshots() {
+        val a=(1..3).map{UUID.randomUUID()};val b=(1..3).map{UUID.randomUUID()}
+        var state=ScoringEngine.start(1,UUID.randomUUID(),UUID.randomUUID(),a.toSet(),b.toSet(),Rules(2,3),a[0],a[1])
+        val report=InningsReportBuilder(state,2)
+        fun delivery(d:Delivery){state=ScoringEngine.apply(state,d);report.delivery(d,state)}
+        delivery(Delivery(b[0],type=DeliveryType.WIDE,runKind=RunKind.WIDE))
+        delivery(Delivery(b[0],runs=4,boundary=true))
+        delivery(Delivery(b[0],dismissal=Dismissal.BOWLED,dismissed=a[0],nextBatter=a[2]))
+        delivery(Delivery(b[0],runs=1))
+        val summary=report.report()
+        assertEquals(4,summary.deliveryCount)
+        assertEquals(6,summary.runs)
+        assertEquals(3,summary.legalBalls)
+        assertEquals(1,summary.wickets)
+        assertEquals(listOf(3,4),summary.recentDeliveries.map{it.sequence})
+        assertEquals(5,summary.fallOfWickets.single().score)
+        assertEquals(2,summary.fallOfWickets.single().legalBalls)
+        assertEquals(listOf(5,1),summary.partnerships.map{it.runs})
+        assertEquals(listOf(2,1),summary.partnerships.map{it.legalBalls})
+        assertTrue(summary.partnerships.first().endedByWicket)
+        assertFalse(summary.partnerships.last().endedByWicket)
+        assertEquals(4,summary.overs.single().deliveries)
+        assertEquals(6,summary.overs.single().cumulativeRuns)
+    }
+}

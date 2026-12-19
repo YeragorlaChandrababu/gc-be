@@ -58,7 +58,7 @@ class SecurityConfig {
                         "/api/v1/organizations/*/matches/*/toss","/api/v1/organizations/*/matches/*/cancel").authenticated()
                     .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/teams/*/squads/*/players","/api/v1/organizations/*/matches/*/lineups/*").authenticated()
                     .requestMatchers(HttpMethod.DELETE,"/api/v1/organizations/*/teams/*/roles/*/*","/api/v1/organizations/*/matches/*/officials/*/*").authenticated()
-                    .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/matches/*/scorecard","/api/v1/organizations/*/matches/*/events").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/matches/*/scorecard","/api/v1/organizations/*/matches/*/events","/api/v1/organizations/*/matches/*/report").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/organizations/*/matches/*/innings/start","/api/v1/organizations/*/matches/*/events",
                         "/api/v1/organizations/*/matches/*/events/undo","/api/v1/organizations/*/matches/*/result/approve").authenticated()
                     .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/matches/*/scoring-device").authenticated()

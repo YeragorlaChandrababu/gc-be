@@ -125,6 +125,8 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.CONFLICT){scoring.record(org,id,scorer,command.copy(delivery=Delivery(a[0])))}
         receipt=scoring.undo(org,id,scorer,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision,"Incorrect boundary"))
         assertEquals(0,receipt.scorecard.innings[0].runs)
+        assertEquals(0,scoring.report(org,id,owner,60).innings[0].deliveryCount)
+        denied(HttpStatus.NOT_FOUND){scoring.report(org,id,account(),60)}
         val username=requireNotNull(db.queryForObject("SELECT username FROM users WHERE id=?",String::class.java,scorer.userId))
         val alternate=requireNotNull(auth.authenticate(requireNotNull(auth.login(username,"test-passphrase-12345","Second device")).accessToken))
         denied(HttpStatus.CONFLICT){scoring.record(org,id,alternate,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(a[0])))}
@@ -149,6 +151,19 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.FORBIDDEN){scoring.approve(org,id,scorer,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))}
         receipt=scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
         assertTrue(receipt.scorecard.finalized)
+        val report=scoring.report(org,id,owner,3)
+        assertEquals(receipt.scorecard.revision,report.revision)
+        val first=report.innings[0]
+        assertEquals(7,first.deliveryCount)
+        assertEquals(3,first.recentDeliveries.size)
+        assertEquals(5,first.recentDeliveries.first().sequence)
+        assertEquals(2,first.overs.single().runs)
+        assertEquals(6,first.overs.single().legalBalls)
+        assertEquals(7,first.overs.single().deliveries)
+        assertEquals(2,first.partnerships.single().runs)
+        assertEquals(6,first.partnerships.single().legalBalls)
+        assertEquals(3,report.innings[1].runs)
+        denied(HttpStatus.BAD_REQUEST){scoring.report(org,id,owner,0)}
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision))
         val publicCard=publicScores.scorecard(id)
         assertEquals("Away XI",publicCard.result?.winner)
