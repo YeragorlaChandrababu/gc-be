@@ -2,6 +2,8 @@ package com.gullycricket
 
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -36,6 +38,16 @@ class FoundationIntegrationTest {
         val first=java.util.UUID.fromString(requireNotNull(denied.response.getHeader("X-Request-ID")))
         val ok=mvc.perform(get("/api/v1/public/matches")).andExpect(status().isOk).andReturn()
         assertTrue(first!=java.util.UUID.fromString(requireNotNull(ok.response.getHeader("X-Request-ID"))))
+    }
+    @Test fun errorsAreSafeAndTraceable() {
+        val result = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+            .content("{broken-private-data")).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.message").isNotEmpty()).andReturn().response
+        assertTrue(!result.contentAsString.contains("private-data"))
+        assertTrue(result.contentAsString.contains(requireNotNull(result.getHeader("X-Request-ID"))))
+        mvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("INVALID_SESSION"))
     }
     @Test fun migrationApplied() {
         assertTrue(jdbc.queryForObject("select count(*) from users", Long::class.java) == 0L)

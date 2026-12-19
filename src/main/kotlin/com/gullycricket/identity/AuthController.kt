@@ -27,7 +27,7 @@ data class ResetRequest(@field:Size(min=43,max=43) val token: String, @field:Siz
 @RequestMapping("/api/v1")
 class AuthController(private val auth: AuthService, private val rate: AuthRateLimiter) {
     private fun error(status: Int, code: String): ResponseEntity<Any> =
-        ResponseEntity.status(status).body(mapOf("code" to code))
+        throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.valueOf(status), code)
     private fun limited(request: HttpServletRequest, action: String, max: Int) = !rate.allow(request.remoteAddr, action, max)
     private fun accepted(): ResponseEntity<Any> = ResponseEntity.accepted().body(mapOf("status" to "accepted"))
     private fun ok(): ResponseEntity<Any> = ResponseEntity.ok(mapOf("status" to "ok"))
