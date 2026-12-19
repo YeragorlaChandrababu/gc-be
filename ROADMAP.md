@@ -40,3 +40,5 @@ Batch 15 production foundation: Caddy HTTPS compose overlay, SMTP configuration,
 Batch 16: public scorecard adds aggregate wide/no-ball/bye/leg-bye totals to existing innings projections; no player identifiers, names, or private scoring events are exposed. Integration coverage checks extras against an approved match.
 
 Batch 17: authenticated, revision-consistent report endpoint with effective-delivery commentary, per-over runs and wickets, fall of wickets and partnerships; excludes undone deliveries and uses persisted scoring states. Recent commentary bounded to 100 per innings; pathological journals above 10,000 effective events require a future paginated reporting path. No schema or deployment changes.
+
+Batch 18: repeatable-read tournament detail progress based on the current attempt per generated fixture, complete private/public knockout bracket projections independent of fixture paging, and integration tests for replay counting and sanitized public projections. No database migration.

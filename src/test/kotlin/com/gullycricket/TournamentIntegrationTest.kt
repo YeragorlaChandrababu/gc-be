@@ -99,12 +99,16 @@ class TournamentIntegrationTest {
         matches.replaceSquad(org,a.id,a.squad,owner,SquadPlayers(a.players+listOf(a.reserve)))
         matches.replaceSquad(org,b.id,b.squad,owner,SquadPlayers(b.players+listOf(b.reserve)))
         val f=tournaments.fixtures(org,t,owner,50,0).single()
+        val initialProgress=tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>
+        assertEquals(1L,initialProgress["total"])
+        assertEquals(1L,initialProgress["unscheduled"])
         val fixture=f["id"] as UUID
         val start=Instant.parse("2027-02-01T10:00:00Z")
         val schedule=FixtureSchedule(venue,start,start.plusSeconds(3600))
         val cancelled=tournaments.schedule(org,t,fixture,owner,schedule).id
         denied(HttpStatus.CONFLICT){tournaments.schedule(org,t,fixture,owner,schedule)}
         matches.cancel(org,cancelled,owner,CancelInput("Weather"))
+        assertEquals(1L,(tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>)["replayRequired"])
         val match=tournaments.schedule(org,t,fixture,owner,schedule).id
         assertEquals("TOURNAMENT",matches.details(org,match,owner)["kind"])
         assertEquals(2,tournaments.attempts(org,t,fixture,owner).size)
@@ -112,6 +116,10 @@ class TournamentIntegrationTest {
         val home=if(f["home_team_id"]==a.id)a else b
         val away=if(home.id==a.id)b else a
         play(org,match,owner,scorer,home,away)
+        val completedProgress=tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>
+        assertEquals(1L,completedProgress["total"])
+        assertEquals(1L,completedProgress["resolved"])
+        assertEquals(0L,completedProgress["replayRequired"])
         val rows=tournaments.standings(org,t,owner)
         assertEquals(away.id,rows[0].teamId);assertEquals(2,rows[0].points)
         assertEquals(1,rows[0].played);assertEquals(1,rows[1].lost)
@@ -135,6 +143,7 @@ class TournamentIntegrationTest {
         val publicFixture=(publicTournaments.detail(t,50,0)["fixtures"] as List<*>).single() as Map<*,*>
         assertNull(publicFixture["public_match_id"])
         assertNull(publicFixture["winner"])
+        assertNull(publicFixture["winner_side"])
         publicTournaments.visibility(org,t,owner,TournamentVisibility(false))
         denied(HttpStatus.NOT_FOUND){publicTournaments.detail(t,50,0)}
     }
@@ -147,6 +156,20 @@ class TournamentIntegrationTest {
             tournaments.review(org,t,team.id,owner,EntryReview(true))}
         tournaments.generate(org,t,owner)
         assertEquals(2,tournaments.fixtures(org,t,owner,50,0).size)
+        val privateBracket=tournaments.detail(org,t,owner)["bracket"] as List<*>
+        assertEquals(2,privateBracket.size)
+        publicTournaments.visibility(org,t,owner,TournamentVisibility(true))
+        val publicPage=publicTournaments.detail(t,1,0)
+        assertEquals(1,(publicPage["fixtures"] as List<*>).size)
+        assertEquals(2L,publicPage["fixtureCount"])
+        val bracket=publicPage["bracket"] as List<*>
+        assertEquals(2,bracket.size)
+        bracket.forEach{f->
+            val row=f as Map<*,*>
+            assertNull(row["public_match_id"])
+            assertNull(row["winner_side"])
+            assertFalse(row.containsKey("current_match_id"))
+        }
         denied(HttpStatus.CONFLICT){tournaments.advance(org,t,owner)}
         denied(HttpStatus.BAD_REQUEST){tournaments.standings(org,t,owner)}
     }

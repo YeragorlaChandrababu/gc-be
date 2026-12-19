@@ -36,13 +36,17 @@ class PublicTournaments(private val db:JdbcTemplate) {
         page(limit,offset)
         val t=db.queryForList(projection+" WHERE t.visibility='PUBLIC' AND t.id=?",id).firstOrNull()?:missing()
         // Independently private matches expose no match IDs, scores, result, schedule or match status.
-        val fixtures=db.queryForList("""SELECT f.id,f.round_number,f.slot,f.group_number,f.phase,h.name AS home,a.name AS away,
-            m.id AS public_match_id,m.status AS match_status,m.scheduled_start,r.outcome,w.name AS winner
+        val fixtureProjection="""SELECT f.id,f.round_number,f.slot,f.group_number,f.phase,h.name AS home,a.name AS away,
+            m.id AS public_match_id,m.status AS match_status,m.scheduled_start,r.outcome,w.name AS winner,
+            CASE WHEN r.winner_team_id=f.home_team_id THEN 'HOME' WHEN r.winner_team_id=f.away_team_id THEN 'AWAY' END AS winner_side
             FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id
             LEFT JOIN matches m ON m.id=f.current_match_id AND m.visibility='PUBLIC'
             LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
-            WHERE f.tournament_id=? ORDER BY f.round_number,f.slot LIMIT ? OFFSET ?""",id,limit,offset)
-        return mapOf("tournament" to t,"fixtures" to fixtures)
+            WHERE f.tournament_id=?"""
+        val fixtures=db.queryForList(fixtureProjection+" ORDER BY f.round_number,f.slot LIMIT ? OFFSET ?",id,limit,offset)
+        val bracket=db.queryForList(fixtureProjection+" AND f.phase='KNOCKOUT' ORDER BY f.round_number,f.slot",id)
+        val fixtureCount=db.queryForObject("SELECT count(*) FROM tournament_fixtures WHERE tournament_id=?",Long::class.java,id)?:0L
+        return mapOf("tournament" to t,"fixtures" to fixtures,"bracket" to bracket,"fixtureCount" to fixtureCount)
     }
 }
 @RestController

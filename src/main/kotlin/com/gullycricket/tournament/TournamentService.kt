@@ -53,7 +53,38 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         member(org,p);page(limit,offset)
         return db.queryForList("SELECT * FROM tournaments WHERE organization_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",org,limit,offset)
     }
-    fun detail(org:UUID,id:UUID,p:SessionPrincipal):Map<String,Any> {member(org,p);return tournament(org,id)}
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun detail(org:UUID,id:UUID,p:SessionPrincipal):Map<String,Any> {
+        member(org,p)
+        val t=tournament(org,id)
+        // Classify current fixture attempts only. Earlier replays must not inflate competition progress.
+        val counts=db.queryForList("""
+            SELECT state,count(*) AS total FROM (
+                SELECT CASE
+                    WHEN f.current_match_id IS NULL THEN 'unscheduled'
+                    WHEN m.status IN ('CANCELLED','ABANDONED') OR (m.status='COMPLETED' AND f.phase='KNOCKOUT' AND r.outcome='TIE') THEN 'replayRequired'
+                    WHEN m.status='COMPLETED' AND r.match_id IS NOT NULL THEN 'resolved'
+                    WHEN m.status IN ('SCHEDULED','READY','TOSS_COMPLETED') THEN 'upcoming'
+                    WHEN m.status IN ('IN_PROGRESS','INNINGS_BREAK','SUSPENDED','AWAITING_RESULT_APPROVAL') THEN 'inProgress'
+                    ELSE 'other'
+                END AS state
+                FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id
+                LEFT JOIN match_results r ON r.match_id=m.id
+                WHERE f.organization_id=? AND f.tournament_id=?
+            ) classified GROUP BY state
+        """.trimIndent(),org,id).associate{it["state"] as String to (it["total"] as Number).toLong()}
+        val progress=listOf("unscheduled","replayRequired","resolved","upcoming","inProgress","other").associateWith{counts[it]?:0L}
+        // A generated knockout bracket has at most 31 fixtures. Return it independently of league fixture pages.
+        val bracket=db.queryForList("""
+            SELECT f.id,f.round_number,f.slot,h.name AS home_name,a.name AS away_name,
+                f.current_match_id,m.status AS match_status,r.outcome,
+                CASE WHEN r.winner_team_id=f.home_team_id THEN 'HOME' WHEN r.winner_team_id=f.away_team_id THEN 'AWAY' END AS winner_side
+            FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id
+            LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id
+            WHERE f.organization_id=? AND f.tournament_id=? AND f.phase='KNOCKOUT' ORDER BY f.round_number,f.slot
+        """.trimIndent(),org,id)
+        return t+mapOf("fixtureProgress" to (progress+("total" to progress.values.sum())),"bracket" to bracket)
+    }
     @Transactional
     fun register(org:UUID,id:UUID,p:SessionPrincipal,b:EntryInput) {
         val role=lock(org,p);val t=tournament(org,id);registration(t)
