@@ -66,6 +66,9 @@ class SyncService(private val db:JdbcTemplate,private val scoring:ScoringService
             fail(HttpStatus.BAD_REQUEST,"INVALID_BATCH")
         val m=match(org,id,p,true);assigned(id,p)
         if(lease(id,(m["revision"] as Number).toLong(),p)?.currentDevice!=true)conflict()
+        // A retry may include already committed events followed by new deliveries.
+        // Require one ordered sequence so a reversed replay cannot produce a misleading receipt.
+        if(b.deliveries.zipWithNext().any { (a,next) -> next.expectedRevision != a.expectedRevision + 1L }) conflict()
         val acks=ArrayList<EventAck>()
         var last:Scorecard?=null
         for(command in b.deliveries) {

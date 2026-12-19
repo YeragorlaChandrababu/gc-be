@@ -138,7 +138,17 @@ class MatchSetupIntegrationTest {
         val invalid=commands.take(1)+commands[1].copy(expectedRevision=lease.matchRevision)
         denied(HttpStatus.CONFLICT){sync.batch(org,id,alternate,BatchRequest(invalid))}
         assertEquals(0,scoring.scorecard(org,id,owner).innings[0].runs)
+        // A valid first delivery must roll back when a later one is rejected.
+        val wrongBowler=commands[1].copy(delivery=commands[1].delivery.copy(bowler=UUID.randomUUID()))
+        denied(HttpStatus.BAD_REQUEST){sync.batch(org,id,alternate,BatchRequest(listOf(wide,wrongBowler)))}
+        assertEquals(lease.matchRevision,scoring.scorecard(org,id,owner).revision)
+        // Simulate losing the response, scoring more balls offline, then resending the entire queue.
+        val prefix=sync.batch(org,id,alternate,BatchRequest(commands.take(2)))
+        denied(HttpStatus.CONFLICT){sync.batch(org,id,alternate,BatchRequest(commands.take(2).reversed()))}
         val batch=sync.batch(org,id,alternate,BatchRequest(commands))
+        assertEquals(prefix.acknowledged,batch.acknowledged.take(2))
+        assertEquals(lease.matchRevision+7L,batch.scorecard.revision)
+        assertEquals(2,batch.scorecard.innings[0].runs)
         assertEquals(7,batch.acknowledged.size)
         assertEquals(batch.acknowledged,sync.batch(org,id,alternate,BatchRequest(commands)).acknowledged)
         receipt=Receipt(commands.last().eventId,batch.acknowledged.last().acceptedRevision,batch.scorecard)

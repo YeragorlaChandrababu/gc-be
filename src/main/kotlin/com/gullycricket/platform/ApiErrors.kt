@@ -9,6 +9,13 @@ import org.springframework.web.server.ResponseStatusException
 import org.springframework.security.access.AccessDeniedException
 
 private val messages = mapOf(
+    "SYNC_CONFLICT" to "Scoring authorization or the match revision changed. Review pending deliveries.",
+    "SCORING_STATE_CONFLICT" to "The match changed. Check the scorecard before retrying.",
+    "SCORING_PERMISSION_REQUIRED" to "Check your scorer assignment and sign-in session.",
+    "MATCH_NOT_FOUND" to "This match is unavailable. Check your organization membership.",
+    "INVALID_BATCH" to "The delivery batch is invalid. Review the scoring journal.",
+    "HANDOVER_REASON_REQUIRED" to "Enter a reason for changing the scoring device (up to 500 characters).",
+    "INSUFFICIENT_BOWLING_CAPACITY" to "Adjust the bowler limit or lineup to cover all overs.",
     "INVALID_CREDENTIALS" to "Check your username or email and password. Verify your email before signing in.",
     "INVALID_SESSION" to "Your session expired. Sign in again.",
     "INVALID_TOKEN" to "This code is invalid or expired. Request a new one.",
