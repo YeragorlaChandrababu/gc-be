@@ -20,12 +20,14 @@ data class ProfileUpdate(@field:NotBlank @field:Size(max=120) val displayName:St
  @field:Size(max=500) val bio:String="",val theme:ThemePreference=ThemePreference.SYSTEM)
 data class PasswordChange(@field:Size(min=1,max=128) val currentPassword:String,
  @field:Size(min=12,max=128) val newPassword:String)
-data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true)
+data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true,
+    @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    val portrait:ByteArray?=null)
 @Service
 class ProfileService(private val db:JdbcTemplate) {
-    fun get(p:SessionPrincipal):AccountProfile =
-        db.query("SELECT id,username,email,display_name,bio,preferred_theme,version,EXISTS(SELECT 1 FROM resource_photos rp WHERE rp.user_id=users.id) AS has_photo FROM users WHERE id=? AND status='ACTIVE'",
-            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"))},p.userId).firstOrNull()
+    fun get(p:SessionPrincipal,includePhoto:Boolean=false):AccountProfile =
+        db.query("SELECT id,username,email,display_name,bio,preferred_theme,version,EXISTS(SELECT 1 FROM resource_photos rp WHERE rp.user_id=users.id) AS has_photo,CASE WHEN ? THEN (SELECT image FROM resource_photos rp WHERE rp.user_id=users.id) END AS portrait FROM users WHERE id=? AND status='ACTIVE'",
+            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"),rs.getBytes("portrait"))},includePhoto,p.userId).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
     @Transactional
     fun update(p:SessionPrincipal,b:ProfileUpdate):AccountProfile {
@@ -39,7 +41,8 @@ class ProfileService(private val db:JdbcTemplate) {
 @RequestMapping("/api/v1/users/me")
 class ProfileController(private val profiles:ProfileService,private val auth:AuthService,private val rate:AuthRateLimiter) {
     @GetMapping("/profile")
-    fun get(@AuthenticationPrincipal p:SessionPrincipal)=profiles.get(p)
+    fun get(@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="false") includePhoto:Boolean)=
+        org.springframework.http.ResponseEntity.ok().header("Cache-Control","private, no-store").body(profiles.get(p,includePhoto))
     @PutMapping("/profile")
     fun update(@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:ProfileUpdate)=profiles.update(p,b)
     @PostMapping("/password") @ResponseStatus(HttpStatus.NO_CONTENT)

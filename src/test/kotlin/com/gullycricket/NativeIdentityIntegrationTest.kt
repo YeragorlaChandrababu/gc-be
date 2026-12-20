@@ -79,10 +79,21 @@ class NativeIdentityIntegrationTest {
         assertEquals(200,uploaded.statusCode())
         assertEquals("image/jpeg",uploaded.headers().firstValue("Content-Type").orElse(""))
         assertEquals(64,javax.imageio.ImageIO.read(uploaded.body().inputStream()).width)
+        fun profile(suffix:String):com.fasterxml.jackson.databind.JsonNode {
+            val req=java.net.http.HttpRequest.newBuilder(java.net.URI.create("$base/profile$suffix"))
+                .header("Authorization","Bearer $token").GET().build()
+            val res=client.send(req,java.net.http.HttpResponse.BodyHandlers.ofByteArray())
+            assertEquals(200,res.statusCode())
+            assertTrue(res.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+            return json.readTree(res.body())
+        }
+        assertFalse(profile("").has("portrait"))
+        assertArrayEquals(uploaded.body(),profile("?includePhoto=true").get("portrait").binaryValue())
         val read=request("GET")
         assertEquals(200,read.statusCode())
         assertArrayEquals(uploaded.body(),read.body())
         assertEquals(204,request("DELETE").statusCode())
+        assertFalse(profile("?includePhoto=true").has("portrait"))
         assertEquals(404,request("GET").statusCode())
     }
 
