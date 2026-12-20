@@ -78,6 +78,8 @@ class CricketOrganizationIntegrationTest {
         val team=cricket.createTeam(org,owner,TeamInput("First XI")).id
         val membership=cricket.addRoster(org,team,owner,RosterInput(player,7)).id
         val claim=cricket.claim(org,player,member).id
+        assertEquals(claim,cricket.claim(org,player,member).id)
+        denied(HttpStatus.CONFLICT){cricket.withdraw(org,claim,other)}
         val otherClaim=cricket.claim(org,player,other).id
         denied(HttpStatus.FORBIDDEN){ cricket.review(org,claim,member,ClaimReview(true,"Self review")) }
         cricket.review(org,claim,owner,ClaimReview(true,"Identity reviewed"))

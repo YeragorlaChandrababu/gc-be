@@ -20,6 +20,8 @@ class MatchController(private val s:MatchService) {
     fun createSquad(@PathVariable org:UUID,@PathVariable team:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:SquadInput)=s.createSquad(org,team,p,b)
     @GetMapping("/teams/{team}/squads")
     fun squads(@PathVariable org:UUID,@PathVariable team:UUID,@AuthenticationPrincipal p:SessionPrincipal)=s.squads(org,team,p)
+    @PutMapping("/teams/{team}/squads/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editSquad(@PathVariable org:UUID,@PathVariable team:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:SquadInput)=s.editSquad(org,team,id,p,b)
     @PutMapping("/teams/{team}/squads/{id}/players") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun replace(@PathVariable org:UUID,@PathVariable team:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:SquadPlayers)=s.replaceSquad(org,team,id,p,b)
     @GetMapping("/teams/{team}/squads/{id}/players")

@@ -9,7 +9,10 @@ import java.util.UUID
 @RequestMapping("/api/v1/organizations/{org}")
 class StatisticsController(private val s:StatisticsService) {
     @GetMapping("/players/{id}/statistics")
-    fun player(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(required=false) format:String?,@RequestParam(required=false) tournament:UUID?)=s.player(org,id,p,format,tournament)
+    fun player(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(required=false) format:String?,@RequestParam(required=false) tournament:UUID?,@RequestParam(defaultValue="false") includeHistory:Boolean):Any {
+        val stats=s.player(org,id,p,format,tournament)
+        return if(includeHistory)mapOf("stats" to stats,"history" to s.history(org,id,p,50,0)) else stats
+    }
     @GetMapping("/players/{id}/match-history")
     fun history(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int)=s.history(org,id,p,limit,offset)
     @GetMapping("/teams/{id}/statistics")

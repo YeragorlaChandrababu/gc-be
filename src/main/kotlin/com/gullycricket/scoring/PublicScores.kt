@@ -12,16 +12,16 @@ import java.util.UUID
 import java.time.Instant
 
 data class PublicMatch(val id:UUID,val home:String,val away:String,val venue:String,
-    val format:String,val overs:Int,val scheduledStart:Instant,val status:String,val revision:Long)
+    val format:String,val overs:Int,val scheduledStart:Instant,val status:String,val revision:Long,val homeScore:String?=null,val awayScore:String?=null)
 data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val wickets:Int,val legalBalls:Int,
     val target:Int?,val complete:Boolean,val wides:Int=0,val noBalls:Int=0,val byes:Int=0,val legByes:Int=0)
 data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val marginUnit:String?)
 data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?)
 @Service
 class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper) {
-    private val projection="SELECT m.id,h.name AS home,a.name AS away,v.name AS venue,m.format,m.overs,m.scheduled_start,m.status,m.revision FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id"
+    private val projection="SELECT m.id,h.name AS home,a.name AS away,v.name AS venue,m.format,m.overs,m.scheduled_start,m.status,m.revision,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id"
     private fun row(rs:java.sql.ResultSet)=PublicMatch(rs.getObject("id",UUID::class.java),rs.getString("home"),
-        rs.getString("away"),rs.getString("venue"),rs.getString("format"),rs.getInt("overs"),rs.getTimestamp("scheduled_start").toInstant(),rs.getString("status"),rs.getLong("revision"))
+        rs.getString("away"),rs.getString("venue"),rs.getString("format"),rs.getInt("overs"),rs.getTimestamp("scheduled_start").toInstant(),rs.getString("status"),rs.getLong("revision"),rs.getString("home_score"),rs.getString("away_score"))
     @Transactional(readOnly=true)
     fun list(limit:Int,offset:Int,status:String?):List<PublicMatch> {
         if(limit !in 1..100 || offset !in 0..100000 || (status!=null && status !in setOf("LIVE","UPCOMING","RESULTS"))) throw ResponseStatusException(HttpStatus.BAD_REQUEST)

@@ -101,6 +101,31 @@ class NativeIdentityIntegrationTest {
         val org=cricket.createOrganization(owner,OrganizationInput("Venue club",OrganizationKind.CLUB)).id
         val venue=cricket.createVenue(org,owner,VenueInput("Club ground")).id
         val root="http://127.0.0.1:$port/api/v1/organizations/$org"
+        val player=cricket.createPlayer(org,owner,PlayerInput("Before")).id
+        fun command(path:String,method:String,data:String="{}"):java.net.http.HttpResponse<String>{
+            val req=java.net.http.HttpRequest.newBuilder(java.net.URI.create("$root/$path"))
+                .header("Authorization","Bearer $token").header("Content-Type","application/json")
+                .method(method,java.net.http.HttpRequest.BodyPublishers.ofString(data)).build()
+            return client.send(req,java.net.http.HttpResponse.BodyHandlers.ofString())
+        }
+        assertEquals(204,command("players/$player","PUT","""{"displayName":"After"}""").statusCode())
+        assertEquals("After",cricket.players(org,owner,50,0).single()["display_name"])
+        val first=command("players/$player/claims","POST")
+        assertEquals(201,first.statusCode())
+        val again=command("players/$player/claims","POST")
+        assertEquals(first.body(),again.body())
+        val pending=cricket.players(org,owner,50,0).single()["pending_claim"]
+        assertEquals(204,command("player-claims/$pending","DELETE").statusCode())
+        assertNull(cricket.players(org,owner,50,0).single()["pending_claim"])
+        val team=cricket.createTeam(org,owner,TeamInput("Test team")).id
+        for(subject in listOf("PLAYER/$player","TEAM/$team")){
+            uri=java.net.URI.create("$root/photos/$subject")
+            assertEquals(204,request("GET").statusCode())
+            assertEquals(200,request("PUT",out.toByteArray()).statusCode())
+            assertEquals(200,request("GET").statusCode())
+            assertEquals(204,request("DELETE").statusCode())
+            assertEquals(204,request("GET").statusCode())
+        }
         uri=java.net.URI.create("$root/venues/$venue/photo")
         assertTrue(profile("").get("venuePhotoApi").asBoolean())
         assertEquals(401,request("GET",signed=false).statusCode())

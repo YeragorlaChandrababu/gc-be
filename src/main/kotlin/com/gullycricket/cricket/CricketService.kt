@@ -110,13 +110,15 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun players(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed,COALESCE(user_id=?,false) AS mine,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=players.id) AS photo_version FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",p.userId,org,limit,offset)
+        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed,COALESCE(user_id=?,false) AS mine,(SELECT id FROM player_claims c WHERE c.player_id=players.id AND c.claimant_id=? AND c.status='PENDING') AS pending_claim,(SELECT string_agg(t.name,', ' ORDER BY t.name) FROM team_memberships m JOIN teams t ON t.id=m.team_id WHERE m.player_id=players.id AND m.left_at IS NULL) AS active_teams,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=players.id) AS photo_version FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",p.userId,p.userId,org,limit,offset)
     }
     @Transactional
     fun claim(org:UUID,player:UUID,p:SessionPrincipal):Created {
         lock(org); requireMember(org,p)
         val row=db.queryForList("SELECT user_id FROM players WHERE organization_id=? AND id=?",org,player).firstOrNull() ?: missing()
         if(row["user_id"]!=null) conflict()
+        val pending=db.query("SELECT id FROM player_claims WHERE organization_id=? AND player_id=? AND claimant_id=? AND status='PENDING'",{rs,_->rs.getObject(1,UUID::class.java)},org,player,p.userId).firstOrNull()
+        if(pending!=null)return Created(pending)
         val id=UUID.randomUUID()
         if(db.update("INSERT INTO player_claims(id,organization_id,player_id,claimant_id) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",id,org,player,p.userId)!=1) conflict()
         audit(p,"PLAYER_CLAIM_REQUESTED","PLAYER_CLAIM",id)
@@ -155,7 +157,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun teams(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,name,description,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.team_id=teams.id) AS photo_version,(SELECT count(*) FROM team_memberships tm WHERE tm.team_id=teams.id AND tm.left_at IS NULL) AS roster_count FROM teams WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,name,description,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.team_id=teams.id) AS photo_version,(SELECT count(*) FROM team_memberships tm WHERE tm.team_id=teams.id AND tm.left_at IS NULL) AS roster_count,(SELECT count(*) FROM squads sq WHERE sq.team_id=teams.id) AS squads FROM teams WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
     }
     private fun teamExists(org:UUID,team:UUID) {
         if(db.query("SELECT id FROM teams WHERE organization_id=? AND id=?",{rs,_->rs.getObject(1,UUID::class.java)},org,team).isEmpty()) missing()
@@ -172,7 +174,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun roster(org:UUID,team:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p); teamExists(org,team)
-        return db.queryForList("SELECT m.id,m.player_id,p.display_name,m.jersey_number,m.joined_at,m.left_at FROM team_memberships m JOIN players p ON p.id=m.player_id WHERE m.organization_id=? AND m.team_id=? ORDER BY m.joined_at,m.id LIMIT ? OFFSET ?",org,team,limit,offset)
+        return db.queryForList("SELECT m.id,m.player_id,p.display_name,p.playing_role,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=p.id) AS photo_version,m.jersey_number,m.joined_at,m.left_at FROM team_memberships m JOIN players p ON p.id=m.player_id WHERE m.organization_id=? AND m.team_id=? ORDER BY (m.left_at IS NULL) DESC,m.joined_at,m.id LIMIT ? OFFSET ?",org,team,limit,offset)
     }
     @Transactional
     fun removeRoster(org:UUID,team:UUID,id:UUID,p:SessionPrincipal) {
@@ -191,9 +193,23 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun venues(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,name,address,surface,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.venue_id=venues.id) AS photo_version FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,name,address,surface,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.venue_id=venues.id) AS photo_version,(SELECT count(*) FROM matches m WHERE m.venue_id=venues.id) AS match_count,(SELECT min(m.scheduled_start) FROM matches m WHERE m.venue_id=venues.id AND m.scheduled_start>=now() AND m.status IN ('SCHEDULED','READY')) AS next_match FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
     }
 
+    @Transactional
+    fun withdraw(org:UUID,id:UUID,p:SessionPrincipal){
+        lock(org);requireMember(org,p)
+        if(db.update("UPDATE player_claims SET status='CANCELLED' WHERE organization_id=? AND id=? AND claimant_id=? AND status='PENDING'",org,id,p.userId)!=1) conflict()
+        audit(p,"PLAYER_CLAIM_CANCELLED","PLAYER_CLAIM",id)
+    }
+    @Transactional
+    fun jersey(org:UUID,team:UUID,id:UUID,p:SessionPrincipal,b:RosterInput){
+        manage(org,p)
+        try{
+            if(db.update("UPDATE team_memberships SET jersey_number=? WHERE organization_id=? AND team_id=? AND id=? AND player_id=? AND left_at IS NULL",b.jerseyNumber,org,team,id,b.playerId)!=1)missing()
+        }catch(_:org.springframework.dao.DuplicateKeyException){conflict()}
+        audit(p,"JERSEY_CHANGED","TEAM_MEMBERSHIP",id)
+    }
     @Transactional
     fun updatePlayer(org:UUID,id:UUID,p:SessionPrincipal,b:PlayerInput){
         manage(org,p)

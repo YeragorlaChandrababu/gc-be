@@ -51,7 +51,8 @@ class SecurityConfig {
                         "/api/v1/organizations/*/player-claims/*/review","/api/v1/organizations/*/teams",
                         "/api/v1/organizations/*/teams/*/roster","/api/v1/organizations/*/venues").authenticated()
                     .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/players/*","/api/v1/organizations/*/teams/*","/api/v1/organizations/*/venues/*","/api/v1/organizations/*/members/*/role").authenticated()
-                    .requestMatchers(HttpMethod.DELETE,"/api/v1/organizations/*/teams/*/roster/*").authenticated()
+                    .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/teams/*/roster/*","/api/v1/organizations/*/teams/*/squads/*").authenticated()
+                    .requestMatchers(HttpMethod.DELETE,"/api/v1/organizations/*/player-claims/*","/api/v1/organizations/*/teams/*/roster/*").authenticated()
                     .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/teams/*/roles","/api/v1/organizations/*/teams/*/squads",
                         "/api/v1/organizations/*/teams/*/squads/*/players","/api/v1/organizations/*/matches",
                         "/api/v1/organizations/*/matches/*","/api/v1/organizations/*/matches/*/lineups","/api/v1/organizations/*/matches/*/officials").authenticated()

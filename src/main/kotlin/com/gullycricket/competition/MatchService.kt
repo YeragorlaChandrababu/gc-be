@@ -67,6 +67,14 @@ class MatchService(private val db:JdbcTemplate) {
         audit(p,"SQUAD_CREATED","SQUAD",id);return Created(id)
     }
     @Transactional
+    fun editSquad(org:UUID,team:UUID,id:UUID,p:SessionPrincipal,b:SquadInput){
+        teamManage(org,team,p)
+        try{
+            if(db.update("UPDATE squads SET name=?,season=? WHERE organization_id=? AND team_id=? AND id=?",b.name.trim(),b.season.trim(),org,team,id)!=1)missing()
+        }catch(_:org.springframework.dao.DuplicateKeyException){conflict()}
+        audit(p,"SQUAD_UPDATED","SQUAD",id)
+    }
+    @Transactional
     fun replaceSquad(org:UUID,team:UUID,id:UUID,p:SessionPrincipal,b:SquadPlayers) {
         teamManage(org,team,p)
         if(!exists("SELECT id FROM squads WHERE organization_id=? AND team_id=? AND id=?",org,team,id)) missing()
@@ -78,12 +86,12 @@ class MatchService(private val db:JdbcTemplate) {
     }
     fun squads(org:UUID,team:UUID,p:SessionPrincipal):List<Map<String,Any>> {
         member(org,p);teamExists(org,team)
-        return db.queryForList("SELECT id,name,season FROM squads WHERE organization_id=? AND team_id=? ORDER BY created_at,id LIMIT 100",org,team)
+        return db.queryForList("SELECT id,name,season,(SELECT count(*) FROM squad_members sm WHERE sm.squad_id=squads.id) AS player_count FROM squads WHERE organization_id=? AND team_id=? ORDER BY created_at,id LIMIT 100",org,team)
     }
     fun squadPlayers(org:UUID,team:UUID,id:UUID,p:SessionPrincipal):List<Map<String,Any>> {
         member(org,p)
         if(!exists("SELECT id FROM squads WHERE organization_id=? AND team_id=? AND id=?",org,team,id)) missing()
-        return db.queryForList("SELECT p.id,p.display_name FROM squad_members s JOIN players p ON p.id=s.player_id WHERE s.organization_id=? AND s.squad_id=? ORDER BY p.display_name,p.id",org,id)
+        return db.queryForList("SELECT p.id,p.display_name,p.playing_role,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=p.id) AS photo_version FROM squad_members s JOIN players p ON p.id=s.player_id WHERE s.organization_id=? AND s.squad_id=? ORDER BY p.display_name,p.id",org,id)
     }
     @Transactional
     fun schedule(org:UUID,p:SessionPrincipal,b:MatchInput):Created {
