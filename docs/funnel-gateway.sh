@@ -150,7 +150,7 @@ http {
         default "";
         ~*^/ws/scores/[^/]+/[^/]+:websocket$ websocket;
     }
-    map $upgrade $connection {
+    map $upgrade $gc_connection_header {
         default close;
         websocket upgrade;
     }
@@ -180,7 +180,7 @@ http {
             proxy_set_header X-Forwarded-Proto https;
             proxy_set_header X-Real-IP "";
             proxy_set_header Upgrade $upgrade;
-            proxy_set_header Connection $connection;
+            proxy_set_header Connection $gc_connection_header;
             proxy_connect_timeout 5s;
             proxy_read_timeout 1h;
             proxy_pass http://127.0.0.1:8080;
