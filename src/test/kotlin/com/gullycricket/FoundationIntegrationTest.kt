@@ -39,6 +39,19 @@ class FoundationIntegrationTest {
         val ok=mvc.perform(get("/api/v1/public/matches")).andExpect(status().isOk).andReturn()
         assertTrue(first!=java.util.UUID.fromString(requireNotNull(ok.response.getHeader("X-Request-ID"))))
     }
+    @Test fun onlyUnchangedPublicReadsReturnAnEmpty304() {
+        for(path in listOf("/api/v1/public/matches","/api/v1/public/tournaments")){
+            val first=mvc.perform(get(path)).andExpect(status().isOk).andReturn().response
+            val tag=requireNotNull(first.getHeader("ETag"))
+            val repeat=mvc.perform(get(path).header("If-None-Match",tag))
+                .andExpect(status().isNotModified).andReturn().response
+            assertTrue(repeat.contentAsByteArray.isEmpty())
+            mvc.perform(get(path).header("If-None-Match","\"different\"")).andExpect(status().isOk)
+            mvc.perform(get(path).param("limit","0").header("If-None-Match",tag)).andExpect(status().isBadRequest)
+        }
+        mvc.perform(get("/api/v1/users/me").header("If-None-Match","*")).andExpect(status().isUnauthorized)
+    }
+
     @Test fun errorsAreSafeAndTraceable() {
         val result = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
             .content("{broken-private-data")).andExpect(status().isBadRequest)
