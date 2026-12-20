@@ -50,7 +50,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun members(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT m.user_id,u.display_name,m.role,m.joined_at FROM organization_memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY m.joined_at,m.user_id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT m.user_id,u.display_name,u.username,m.role,m.joined_at FROM organization_memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY m.joined_at,m.user_id LIMIT ? OFFSET ?",org,limit,offset)
     }
     @Transactional
     fun invite(org:UUID,p:SessionPrincipal,b:InvitationInput):Created {
@@ -110,7 +110,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun players(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed,COALESCE(user_id=?,false) AS mine,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=players.id) AS photo_version FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",p.userId,org,limit,offset)
     }
     @Transactional
     fun claim(org:UUID,player:UUID,p:SessionPrincipal):Created {
@@ -125,7 +125,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun claims(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); val r=requireMember(org,p)
-        return db.queryForList("SELECT id,player_id,claimant_id,status,requested_at,reviewed_at FROM player_claims WHERE organization_id=? AND (CAST(? AS boolean) OR claimant_id=?) ORDER BY requested_at,id LIMIT ? OFFSET ?",org,r!="MEMBER",p.userId,limit,offset)
+        return db.queryForList("SELECT id,player_id,claimant_id,status,requested_at,reviewed_at,(SELECT display_name FROM players WHERE id=player_claims.player_id) AS player_name,(SELECT display_name FROM users WHERE id=player_claims.claimant_id) AS claimant_name FROM player_claims WHERE organization_id=? AND (CAST(? AS boolean) OR claimant_id=?) ORDER BY (status='PENDING') DESC,requested_at DESC,id LIMIT ? OFFSET ?",org,r!="MEMBER",p.userId,limit,offset)
     }
     @Transactional
     fun review(org:UUID,id:UUID,p:SessionPrincipal,b:ClaimReview) {
@@ -155,7 +155,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun teams(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,name,description FROM teams WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,name,description,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.team_id=teams.id) AS photo_version,(SELECT count(*) FROM team_memberships tm WHERE tm.team_id=teams.id AND tm.left_at IS NULL) AS roster_count FROM teams WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
     }
     private fun teamExists(org:UUID,team:UUID) {
         if(db.query("SELECT id FROM teams WHERE organization_id=? AND id=?",{rs,_->rs.getObject(1,UUID::class.java)},org,team).isEmpty()) missing()
@@ -191,6 +191,33 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun venues(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,name,address,surface FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,name,address,surface,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.venue_id=venues.id) AS photo_version FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+    }
+
+    @Transactional
+    fun updatePlayer(org:UUID,id:UUID,p:SessionPrincipal,b:PlayerInput){
+        manage(org,p)
+        try{
+            if(db.update("UPDATE players SET display_name=?,batting_style=?,bowling_style=?,playing_role=? WHERE organization_id=? AND id=?",b.displayName.trim(),b.battingStyle.name,b.bowlingStyle.name,b.playingRole.name,org,id)!=1)missing()
+        }catch(_:org.springframework.dao.DuplicateKeyException){conflict()}
+        audit(p,"PLAYER_UPDATED","PLAYER",id)
+    }
+
+    @Transactional
+    fun updateTeam(org:UUID,id:UUID,p:SessionPrincipal,b:TeamInput){
+        manage(org,p)
+        try{
+            if(db.update("UPDATE teams SET name=?,description=? WHERE organization_id=? AND id=?",b.name.trim(),b.description,org,id)!=1)missing()
+        }catch(_:org.springframework.dao.DuplicateKeyException){conflict()}
+        audit(p,"TEAM_UPDATED","TEAM",id)
+    }
+
+    @Transactional
+    fun updateVenue(org:UUID,id:UUID,p:SessionPrincipal,b:VenueInput){
+        manage(org,p)
+        try{
+            if(db.update("UPDATE venues SET name=?,address=?,surface=? WHERE organization_id=? AND id=?",b.name.trim(),b.address,b.surface.name,org,id)!=1)missing()
+        }catch(_:org.springframework.dao.DuplicateKeyException){conflict()}
+        audit(p,"VENUE_UPDATED","VENUE",id)
     }
 }

@@ -137,4 +137,21 @@ class CricketOrganizationIntegrationTest {
         assertTrue(auth.changePassword(member,"test-passphrase-12345","new-passphrase-12345"))
         assertTrue(auth.sessions(member).isEmpty())
     }
+
+    @Test fun directoryEditsRequireOrganizationManagement(){
+        val owner=account();val member=account();val org=organization(owner)
+        join(org,owner,member)
+        val player=cricket.createPlayer(org,owner,PlayerInput("First")).id
+        val team=cricket.createTeam(org,owner,TeamInput("Club")).id
+        val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
+        denied(HttpStatus.FORBIDDEN){cricket.updateTeam(org,team,member,TeamInput("Denied"))}
+        val other=organization(owner)
+        denied(HttpStatus.NOT_FOUND){cricket.updateVenue(other,venue,owner,VenueInput("Wrong club"))}
+        cricket.updatePlayer(org,player,owner,PlayerInput("Second"))
+        cricket.updateTeam(org,team,owner,TeamInput("Updated"))
+        cricket.updateVenue(org,venue,owner,VenueInput("Park"))
+        assertEquals("Second",cricket.players(org,member,50,0).single()["display_name"])
+        assertEquals("Updated",cricket.teams(org,member,50,0).single()["name"])
+        assertEquals("Park",cricket.venues(org,member,50,0).single()["name"])
+    }
 }

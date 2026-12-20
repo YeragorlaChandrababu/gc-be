@@ -50,4 +50,10 @@ class CricketController(private val service:CricketService) {
     fun venue(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:VenueInput)=service.createVenue(org,p,b)
     @GetMapping("/organizations/{org}/venues")
     fun venues(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int)=service.venues(org,p,limit,offset)
+    @PutMapping("/organizations/{org}/players/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editPlayer(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:PlayerInput)=service.updatePlayer(org,id,p,b)
+    @PutMapping("/organizations/{org}/teams/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editTeam(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:TeamInput)=service.updateTeam(org,id,p,b)
+    @PutMapping("/organizations/{org}/venues/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editVenue(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:VenueInput)=service.updateVenue(org,id,p,b)
 }
