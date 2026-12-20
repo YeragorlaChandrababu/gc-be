@@ -100,8 +100,8 @@ class MediaController(private val media:MediaService,private val rate:AuthRateLi
     @PutMapping("/organizations/{org}/photos/{type}/{id}",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
     fun put(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestPart("file") file:MultipartFile)=media.put(org,id,type,p,normalize(file,p))
     @GetMapping("/organizations/{org}/venues/{id}/photo")
-    fun venuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal):ResponseEntity<ByteArray> =
-        resourcePhoto(org,id,PhotoResource.VENUE,p)
+    fun venuePhoto(@RequestParam(defaultValue="false") preview:Boolean,@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal):ResponseEntity<ByteArray> =
+        resourcePhoto(org,id,PhotoResource.VENUE,p,preview)
 
     @PutMapping("/organizations/{org}/venues/{id}/photo",consumes=[MediaType.IMAGE_JPEG_VALUE,MediaType.IMAGE_PNG_VALUE])
     fun saveVenuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,input:java.io.InputStream)=
@@ -111,12 +111,28 @@ class MediaController(private val media:MediaService,private val rate:AuthRateLi
     fun deleteVenuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=
         media.remove(org,id,PhotoResource.VENUE,p)
 
-    private fun resourcePhoto(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ResponseEntity<ByteArray> =
-        media.optional(org,id,type,p)?.let{response(it)}
+    // Input has already been normalized and bounded to 1024px on upload.
+    private fun thumbnail(data:ByteArray):ByteArray {
+        val src=javax.imageio.ImageIO.read(data.inputStream())?:return data
+        val ratio=192.0/maxOf(src.width,src.height)
+        if(ratio>=1)return data
+        val target=java.awt.image.BufferedImage((src.width*ratio).toInt().coerceAtLeast(1),
+            (src.height*ratio).toInt().coerceAtLeast(1),java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val graphics=target.createGraphics()
+        try{
+            graphics.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            graphics.drawImage(src,0,0,target.width,target.height,null)
+        }finally{graphics.dispose()}
+        val output=java.io.ByteArrayOutputStream()
+        check(javax.imageio.ImageIO.write(target,"jpeg",output))
+        return output.toByteArray()
+    }
+    private fun resourcePhoto(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal,preview:Boolean):ResponseEntity<ByteArray> =
+        media.optional(org,id,type,p)?.let{response(if(preview)thumbnail(it) else it)}
             ?: ResponseEntity.noContent().header("Cache-Control","private, no-store").build()
 
     @GetMapping("/organizations/{org}/photos/{type}/{id}")
-    fun get(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=resourcePhoto(org,id,type,p)
+    fun get(@RequestParam(defaultValue="false") preview:Boolean,@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=resourcePhoto(org,id,type,p,preview)
     @DeleteMapping("/organizations/{org}/photos/{type}/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun remove(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=media.remove(org,id,type,p)
 }
