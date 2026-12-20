@@ -54,6 +54,30 @@ class NativeIdentityIntegrationTest {
         return name to id
     }
 
+    @Test fun ownPhotoLifecycleKeepsTheSession() {
+        val (name,id)=createAccount()
+        assertTrue(auth.verify(tokenFor(id,"EMAIL_VERIFICATION")))
+        val token="Bearer "+requireNotNull(auth.login(name,original,"Android")).accessToken
+        val path="/api/v1/users/me/photo"
+        fun checkProfile(expected:Boolean) {
+            mvc.perform(get("/api/v1/users/me/profile").header("Authorization",token))
+                .andExpect(status().isOk).andExpect(jsonPath("$.hasPhoto").value(expected))
+        }
+        checkProfile(false)
+        mvc.perform(get(path)).andExpect(status().isUnauthorized)
+        mvc.perform(get(path).header("Authorization",token)).andExpect(status().isNotFound)
+        val out=java.io.ByteArrayOutputStream()
+        javax.imageio.ImageIO.write(java.awt.image.BufferedImage(20,20,1),"png",out)
+        val image=org.springframework.mock.web.MockMultipartFile("file","portrait.png","image/png",out.toByteArray())
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,path).file(image).header("Authorization",token))
+            .andExpect(status().isOk)
+        checkProfile(true)
+        mvc.perform(get(path).header("Authorization",token)).andExpect(status().isOk)
+            .andExpect(content().contentType(MediaType.IMAGE_JPEG))
+        mvc.perform(delete(path).header("Authorization",token)).andExpect(status().isNoContent)
+        checkProfile(false)
+    }
+
     @Test fun nativeRegistrationAndReplayProtection() {
         val (name,id) = createAccount()
         assertEquals("PENDING",db.queryForObject("SELECT status FROM users WHERE id=?",String::class.java,id))
