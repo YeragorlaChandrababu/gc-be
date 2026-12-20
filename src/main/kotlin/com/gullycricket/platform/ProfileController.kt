@@ -27,7 +27,7 @@ data class AccountProfile(val id:UUID,val username:String,val email:String,val d
 class ProfileService(private val db:JdbcTemplate) {
     fun get(p:SessionPrincipal,includePhoto:Boolean=false):AccountProfile =
         db.query("SELECT id,username,email,display_name,bio,preferred_theme,version,EXISTS(SELECT 1 FROM resource_photos rp WHERE rp.user_id=users.id) AS has_photo,CASE WHEN ? THEN (SELECT image FROM resource_photos rp WHERE rp.user_id=users.id) END AS portrait FROM users WHERE id=? AND status='ACTIVE'",
-            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"),rs.getBytes("portrait"))},includePhoto,p.userId).firstOrNull()
+            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"),portrait=rs.getBytes("portrait"))},includePhoto,p.userId).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
     @Transactional
     fun update(p:SessionPrincipal,b:ProfileUpdate):AccountProfile {
