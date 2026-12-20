@@ -79,7 +79,8 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
                 requireNotNull(builders[number]).delivery(delivery,state)
             }
         },id)
-        return MatchReport(id,(m["revision"] as Number).toLong(),m["status"] as String,builders.values.map{it.report()})
+        val summary=card(id,m)
+        return MatchReport(id,summary.revision,summary.status,builders.values.map{it.report()},summary.result,summary.finalized)
     }
     @Transactional(readOnly=true)
     fun events(org:UUID,id:UUID,p:SessionPrincipal,after:Long,limit:Int):List<EventView> {

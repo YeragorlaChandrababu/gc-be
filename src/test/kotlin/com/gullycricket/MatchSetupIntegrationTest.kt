@@ -175,6 +175,9 @@ class MatchSetupIntegrationTest {
         assertEquals(3,report.innings[1].runs)
         denied(HttpStatus.BAD_REQUEST){scoring.report(org,id,owner,0)}
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision))
+        assertEquals(away,report.result?.winnerTeamId)
+        assertEquals("Away XI",matches.matches(org,owner,100,0).first{it["id"]==id}["winner"])
+        assertEquals("Away XI",publicScores.list(100,0,"RESULTS").first{it.id==id}.result?.winner)
         val publicCard=publicScores.scorecard(id)
         assertEquals("Away XI",publicCard.result?.winner)
         assertEquals(2,publicCard.innings[0].runs)

@@ -120,7 +120,15 @@ class MatchService(private val db:JdbcTemplate) {
     fun matches(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         member(org,p)
         if(limit !in 1..100 || offset !in 0..100000) bad()
-        return db.queryForList("SELECT * FROM matches WHERE organization_id=? ORDER BY scheduled_start DESC,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("""SELECT m.*,h.name AS home_name,a.name AS away_name,v.name AS venue_name,
+            r.outcome,r.margin,r.margin_unit,r.winner_team_id,w.name AS winner,
+            (SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')'
+             FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,
+            (SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')'
+             FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score
+            FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
+            JOIN venues v ON v.id=m.venue_id LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
+            WHERE m.organization_id=? ORDER BY m.scheduled_start DESC,m.id LIMIT ? OFFSET ?""",org,limit,offset)
     }
     private fun scheduled(m:Map<String,Any>) { if(m["status"]!="SCHEDULED") conflict() }
     private fun side(m:Map<String,Any>,team:UUID):UUID? = when(team) {

@@ -5,13 +5,13 @@ import java.util.UUID
 data class DeliverySummary(val sequence:Int,val over:Int,val ball:Int,val strikerId:UUID,val bowlerId:UUID,
     val type:DeliveryType,val runKind:RunKind,val boundary:Boolean,val runsAdded:Int,
     val dismissal:Dismissal?,val dismissed:UUID?,val score:Int,val wickets:Int)
-data class OverSummary(val number:Int,val runs:Int,val wickets:Int,val legalBalls:Int,val deliveries:Int,val cumulativeRuns:Int)
-data class WicketSummary(val number:Int,val score:Int,val legalBalls:Int,val batterId:UUID,val dismissal:Dismissal)
-data class PartnershipSummary(val batterOne:UUID,val batterTwo:UUID,val runs:Int,val legalBalls:Int,val endedByWicket:Boolean)
+data class OverSummary(val number:Int,val runs:Int,val wickets:Int,val legalBalls:Int,val deliveries:Int,val cumulativeRuns:Int,val cumulativeWickets:Int=0,val bowlerId:UUID?=null,val balls:List<String> = emptyList())
+data class WicketSummary(val number:Int,val score:Int,val legalBalls:Int,val batterId:UUID,val dismissal:Dismissal,val bowlerId:UUID,val batterRuns:Int,val batterBalls:Int)
+data class PartnershipSummary(val batterOne:UUID,val batterTwo:UUID,val runs:Int,val legalBalls:Int,val endedByWicket:Boolean,val oneRuns:Int,val twoRuns:Int,val oneBalls:Int,val twoBalls:Int)
 data class InningsReport(val number:Int,val battingTeam:UUID,val runs:Int,val wickets:Int,val legalBalls:Int,val complete:Boolean,
     val deliveryCount:Int,val recentDeliveries:List<DeliverySummary>,val overs:List<OverSummary>,
     val fallOfWickets:List<WicketSummary>,val partnerships:List<PartnershipSummary>)
-data class MatchReport(val matchId:UUID,val revision:Long,val status:String,val innings:List<InningsReport>)
+data class MatchReport(val matchId:UUID,val revision:Long,val status:String,val innings:List<InningsReport>,val result:MatchResult?,val finalized:Boolean)
 
 /** Builds an innings report from the START and non-reversed DELIVERY snapshots in revision order.
  * Only the recent commentary window is retained; overs and partnerships summarize all effective deliveries.
@@ -27,6 +27,14 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
     private var pairStartRuns=initial.runs
     private var pairStartBalls=initial.legalBalls
     private var pairOpen=true
+    private var start=initial
+    private val tokens=mutableMapOf<Int,MutableList<String>>()
+    private fun partnership(end:InningsState,wicket:Boolean):PartnershipSummary{
+        fun runs(id:UUID)=(end.batting[id]?.runs?:0)-(start.batting[id]?.runs?:0)
+        fun balls(id:UUID)=(end.batting[id]?.balls?:0)-(start.batting[id]?.balls?:0)
+        return PartnershipSummary(pair.first,pair.second,end.runs-pairStartRuns,end.legalBalls-pairStartBalls,
+            wicket,runs(pair.first),runs(pair.second),balls(pair.first),balls(pair.second))
+    }
 
     fun delivery(d:Delivery,after:InningsState) {
         val before=current
@@ -40,15 +48,26 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
         recent.addLast(DeliverySummary(sequence,over,ball,before.striker,d.bowler,d.type,d.runKind,d.boundary,
             runs,d.dismissal,d.dismissed,after.runs,after.wickets))
         if(recent.size>recentLimit)recent.removeFirst()
+        val token=when{
+            d.type==DeliveryType.WIDE->"${runs}wd"
+            d.type==DeliveryType.NO_BALL->"${runs}nb"
+            d.runKind==RunKind.BYE->"${runs}b"
+            d.runKind==RunKind.LEG_BYE->"${runs}lb"
+            runs==0->"·"
+            else->runs.toString()
+        }
+        tokens.getOrPut(over){mutableListOf()}.add(if(outs==0)token else if(runs==0)"W" else "$token+W")
         val previous=overs[over]?:OverSummary(over,0,0,0,0,before.runs)
         overs[over]=previous.copy(runs=previous.runs+runs,wickets=previous.wickets+outs,
-            legalBalls=previous.legalBalls+legal,deliveries=previous.deliveries+1,cumulativeRuns=after.runs)
+            legalBalls=previous.legalBalls+legal,deliveries=previous.deliveries+1,cumulativeRuns=after.runs,cumulativeWickets=after.wickets,bowlerId=d.bowler)
         if(d.dismissal!=null){
-            wickets.add(WicketSummary(after.wickets,after.runs,after.legalBalls,requireNotNull(d.dismissed),d.dismissal))
-            partnerships.add(PartnershipSummary(pair.first,pair.second,after.runs-pairStartRuns,
-                after.legalBalls-pairStartBalls,true))
+            val out=requireNotNull(d.dismissed)
+            val batter=after.batting.getValue(out)
+            wickets.add(WicketSummary(after.wickets,after.runs,after.legalBalls,out,d.dismissal,d.bowler,batter.runs,batter.balls))
+            partnerships.add(partnership(after,true))
             pairOpen=!after.complete
             if(pairOpen){
+                start=after
                 pair=after.striker to after.nonStriker
                 pairStartRuns=after.runs
                 pairStartBalls=after.legalBalls
@@ -57,9 +76,8 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
         current=after
     }
     fun report():InningsReport {
-        val active=if(pairOpen)listOf(PartnershipSummary(pair.first,pair.second,current.runs-pairStartRuns,
-            current.legalBalls-pairStartBalls,false))else emptyList()
+        val active=if(pairOpen)listOf(partnership(current,false))else emptyList()
         return InningsReport(current.number,current.battingTeam,current.runs,current.wickets,current.legalBalls,
-            current.complete,sequence,recent.toList(),overs.values.toList(),wickets.toList(),partnerships+active)
+            current.complete,sequence,recent.toList(),overs.values.map{it.copy(balls=tokens.getValue(it.number).toList())},wickets.toList(),partnerships+active)
     }
 }

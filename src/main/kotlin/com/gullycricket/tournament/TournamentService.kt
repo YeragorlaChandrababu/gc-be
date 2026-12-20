@@ -134,7 +134,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
     }
     fun fixtures(org:UUID,id:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         member(org,p);tournament(org,id);page(limit,offset)
-        return db.queryForList("SELECT f.*,h.name AS home_name,a.name AS away_name,m.status AS match_status,r.outcome,r.winner_team_id FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.organization_id=? AND f.tournament_id=? ORDER BY f.round_number,f.slot LIMIT ? OFFSET ?",org,id,limit,offset)
+        return db.queryForList("SELECT f.*,h.name AS home_name,a.name AS away_name,m.status AS match_status,r.outcome,r.winner_team_id,r.margin,r.margin_unit,(SELECT name FROM teams WHERE id=r.winner_team_id) AS winner FROM tournament_fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE f.organization_id=? AND f.tournament_id=? ORDER BY f.round_number,f.slot LIMIT ? OFFSET ?",org,id,limit,offset)
     }
     @Transactional
     fun schedule(org:UUID,id:UUID,fixture:UUID,p:SessionPrincipal,b:FixtureSchedule):Created {
@@ -157,7 +157,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
     fun attempts(org:UUID,id:UUID,fixture:UUID,p:SessionPrincipal):List<Map<String,Any>> {
         member(org,p);tournament(org,id)
         if(!exists("SELECT id FROM tournament_fixtures WHERE organization_id=? AND tournament_id=? AND id=?",org,id,fixture))missing()
-        return db.queryForList("SELECT a.match_id,m.status,m.scheduled_start,r.outcome,r.winner_team_id FROM tournament_fixture_matches a JOIN matches m ON m.id=a.match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE a.fixture_id=? ORDER BY a.created_at,a.match_id",fixture)
+        return db.queryForList("SELECT a.match_id,m.status,m.scheduled_start,r.outcome,r.winner_team_id,r.margin,r.margin_unit,(SELECT name FROM teams WHERE id=r.winner_team_id) AS winner FROM tournament_fixture_matches a JOIN matches m ON m.id=a.match_id LEFT JOIN match_results r ON r.match_id=m.id WHERE a.fixture_id=? ORDER BY a.created_at,a.match_id",fixture)
     }
     private fun standingsInternal(id:UUID,t:Map<String,Any>):List<Standing> {
         if(t["competition_type"]=="KNOCKOUT")bad()

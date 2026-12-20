@@ -27,6 +27,10 @@ class MatchReportTest {
         assertEquals(listOf(2,1),summary.partnerships.map{it.legalBalls})
         assertTrue(summary.partnerships.first().endedByWicket)
         assertFalse(summary.partnerships.last().endedByWicket)
+        assertEquals(listOf("1wd","4","W","1"),summary.overs.single().balls)
+        assertEquals(4,summary.partnerships.first().oneRuns)
+        assertEquals(1,summary.partnerships.last().oneRuns)
+        assertEquals(b[0],summary.fallOfWickets.single().bowlerId)
         assertEquals(4,summary.overs.single().deliveries)
         assertEquals(6,summary.overs.single().cumulativeRuns)
     }
