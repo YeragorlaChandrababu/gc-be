@@ -1,5 +1,6 @@
 package com.gullycricket
 
+import com.gullycricket.cricket.*
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.gullycricket.identity.AuthService
 import com.gullycricket.identity.Tokens
@@ -32,6 +33,7 @@ class NativeIdentityIntegrationTest {
     @Autowired lateinit var mvc: MockMvc
     @Autowired lateinit var json: ObjectMapper
     @Autowired lateinit var db: JdbcTemplate
+    @Autowired lateinit var cricket:CricketService
     @Autowired lateinit var auth: AuthService
     private val original = "test-password-1234"
     private val replacement = "replacement-password-5678"
@@ -63,7 +65,7 @@ class NativeIdentityIntegrationTest {
         val token=requireNotNull(auth.login(name,original,"Android")).accessToken
         val base="http://127.0.0.1:$port/api/v1/users/me"
         val client=java.net.http.HttpClient.newHttpClient()
-        val uri=java.net.URI.create("$base/photo")
+        var uri=java.net.URI.create("$base/photo")
         fun request(method:String,bytes:ByteArray=byteArrayOf(),signed:Boolean=true):java.net.http.HttpResponse<ByteArray>{
             val builder=java.net.http.HttpRequest.newBuilder(uri)
                 .method(method,java.net.http.HttpRequest.BodyPublishers.ofByteArray(bytes))
@@ -94,6 +96,24 @@ class NativeIdentityIntegrationTest {
         assertArrayEquals(uploaded.body(),read.body())
         assertEquals(204,request("DELETE").statusCode())
         assertFalse(profile("?includePhoto=true").has("portrait"))
+        assertEquals(404,request("GET").statusCode())
+        val owner=requireNotNull(auth.authenticate(token))
+        val org=cricket.createOrganization(owner,OrganizationInput("Venue club",OrganizationKind.CLUB)).id
+        val venue=cricket.createVenue(org,owner,VenueInput("Club ground")).id
+        val root="http://127.0.0.1:$port/api/v1/organizations/$org"
+        uri=java.net.URI.create("$root/venues/$venue/photo")
+        assertTrue(profile("").get("venuePhotoApi").asBoolean())
+        assertEquals(401,request("GET",signed=false).statusCode())
+        assertEquals(204,request("GET").statusCode())
+        val saved=request("PUT",out.toByteArray())
+        assertEquals(200,saved.statusCode())
+        assertArrayEquals(saved.body(),request("GET").body())
+        uri=java.net.URI.create("$root/photos/VENUE/$venue")
+        assertArrayEquals(saved.body(),request("GET").body())
+        uri=java.net.URI.create("$root/venues/$venue/photo")
+        assertEquals(204,request("DELETE").statusCode())
+        assertEquals(204,request("GET").statusCode())
+        uri=java.net.URI.create("$root/venues/${java.util.UUID.randomUUID()}/photo")
         assertEquals(404,request("GET").statusCode())
     }
 

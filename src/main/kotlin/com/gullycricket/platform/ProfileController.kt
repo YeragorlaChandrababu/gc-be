@@ -20,7 +20,7 @@ data class ProfileUpdate(@field:NotBlank @field:Size(max=120) val displayName:St
  @field:Size(max=500) val bio:String="",val theme:ThemePreference=ThemePreference.SYSTEM)
 data class PasswordChange(@field:Size(min=1,max=128) val currentPassword:String,
  @field:Size(min=12,max=128) val newPassword:String)
-data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true,
+data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true,val venuePhotoApi:Boolean=true,
     @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     val portrait:ByteArray?=null)
 @Service

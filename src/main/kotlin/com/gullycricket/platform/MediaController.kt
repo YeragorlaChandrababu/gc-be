@@ -40,8 +40,12 @@ class MediaService(private val db:JdbcTemplate) {
         authorize(org,id,type,p,true);return save(org,id,type.column,p,photo)
     }
     @Transactional(readOnly=true)
-    fun get(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ByteArray {
-        authorize(org,id,type,p,false);return read(type.column,id)
+    fun get(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ByteArray =
+        optional(org,id,type,p)?:missing()
+    @Transactional(readOnly=true)
+    fun optional(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ByteArray? {
+        authorize(org,id,type,p,false)
+        return db.query("SELECT image FROM resource_photos WHERE organization_id=? AND "+type.column+"=?",{rs,_->rs.getBytes(1)},org,id).firstOrNull()
     }
     @Transactional
     fun remove(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal) {
@@ -95,8 +99,24 @@ class MediaController(private val media:MediaService,private val rate:AuthRateLi
     fun ownDelete(@AuthenticationPrincipal p:SessionPrincipal)=media.removeOwn(p)
     @PutMapping("/organizations/{org}/photos/{type}/{id}",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
     fun put(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestPart("file") file:MultipartFile)=media.put(org,id,type,p,normalize(file,p))
+    @GetMapping("/organizations/{org}/venues/{id}/photo")
+    fun venuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal):ResponseEntity<ByteArray> =
+        resourcePhoto(org,id,PhotoResource.VENUE,p)
+
+    @PutMapping("/organizations/{org}/venues/{id}/photo",consumes=[MediaType.IMAGE_JPEG_VALUE,MediaType.IMAGE_PNG_VALUE])
+    fun saveVenuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,input:java.io.InputStream)=
+        resourceImage(org,PhotoResource.VENUE,id,p,input)
+
+    @DeleteMapping("/organizations/{org}/venues/{id}/photo") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun deleteVenuePhoto(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=
+        media.remove(org,id,PhotoResource.VENUE,p)
+
+    private fun resourcePhoto(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal):ResponseEntity<ByteArray> =
+        media.optional(org,id,type,p)?.let{response(it)}
+            ?: ResponseEntity.noContent().header("Cache-Control","private, no-store").build()
+
     @GetMapping("/organizations/{org}/photos/{type}/{id}")
-    fun get(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=response(media.get(org,id,type,p))
+    fun get(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=resourcePhoto(org,id,type,p)
     @DeleteMapping("/organizations/{org}/photos/{type}/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun remove(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=media.remove(org,id,type,p)
 }
