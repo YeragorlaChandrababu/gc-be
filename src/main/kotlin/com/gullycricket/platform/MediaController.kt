@@ -65,16 +65,36 @@ class MediaController(private val media:MediaService,private val rate:AuthRateLi
         if(file.size !in 1L..ImageNormalizer.MAX_UPLOAD.toLong())throw ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE)
         return try{ImageNormalizer.normalize(file.bytes)}catch(_:Exception){throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_IMAGE")}
     }
+    // Read at most one byte beyond the limit, including for chunked requests.
+    private fun raw(input:java.io.InputStream,p:SessionPrincipal):NormalizedPhoto {
+        if(!rate.allow(p.userId.toString(),"photo-upload",10))throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
+        val data=input.readNBytes(ImageNormalizer.MAX_UPLOAD+1)
+        if(data.size>ImageNormalizer.MAX_UPLOAD)throw ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE)
+        return try{ImageNormalizer.normalize(data)}catch(_:Exception){throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_IMAGE")}
+    }
+    @PutMapping("/users/me/photo",consumes=[MediaType.IMAGE_JPEG_VALUE,MediaType.IMAGE_PNG_VALUE])
+    fun ownImage(@AuthenticationPrincipal p:SessionPrincipal,input:java.io.InputStream):ResponseEntity<ByteArray> {
+        val normalized=raw(input,p)
+        media.putOwn(p,normalized)
+        return response(normalized.bytes)
+    }
+    @PutMapping("/organizations/{org}/photos/{type}/{id}",consumes=[MediaType.IMAGE_JPEG_VALUE,MediaType.IMAGE_PNG_VALUE])
+    fun resourceImage(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,
+                      @AuthenticationPrincipal p:SessionPrincipal,input:java.io.InputStream):ResponseEntity<ByteArray> {
+        val normalized=raw(input,p)
+        media.put(org,id,type,p,normalized)
+        return response(normalized.bytes)
+    }
     private fun response(bytes:ByteArray):ResponseEntity<ByteArray> = ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
         .header("Cache-Control","private, no-store").header("X-Content-Type-Options","nosniff").body(bytes)
     @PutMapping("/users/me/photo",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
-    fun ownPut(@AuthenticationPrincipal p:SessionPrincipal,@RequestPart file:MultipartFile)=media.putOwn(p,normalize(file,p))
+    fun ownPut(@AuthenticationPrincipal p:SessionPrincipal,@RequestPart("file") file:MultipartFile)=media.putOwn(p,normalize(file,p))
     @GetMapping("/users/me/photo")
     fun ownGet(@AuthenticationPrincipal p:SessionPrincipal)=response(media.getOwn(p))
     @DeleteMapping("/users/me/photo") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun ownDelete(@AuthenticationPrincipal p:SessionPrincipal)=media.removeOwn(p)
     @PutMapping("/organizations/{org}/photos/{type}/{id}",consumes=[MediaType.MULTIPART_FORM_DATA_VALUE])
-    fun put(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestPart file:MultipartFile)=media.put(org,id,type,p,normalize(file,p))
+    fun put(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestPart("file") file:MultipartFile)=media.put(org,id,type,p,normalize(file,p))
     @GetMapping("/organizations/{org}/photos/{type}/{id}")
     fun get(@PathVariable org:UUID,@PathVariable type:PhotoResource,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=response(media.get(org,id,type,p))
     @DeleteMapping("/organizations/{org}/photos/{type}/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)

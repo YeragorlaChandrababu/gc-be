@@ -20,7 +20,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import java.util.UUID
 
 @Testcontainers
-@SpringBootTest(properties = ["spring.datasource.password=test-only"])
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties = ["spring.datasource.password=test-only"])
 @AutoConfigureMockMvc
 class NativeIdentityIntegrationTest {
     companion object {
@@ -52,6 +52,38 @@ class NativeIdentityIntegrationTest {
         auth.register(name,"$name@example.test","Test Player",original)
         val id = requireNotNull(db.queryForObject("SELECT id FROM users WHERE username=?",UUID::class.java,name))
         return name to id
+    }
+
+    @org.springframework.boot.test.web.server.LocalServerPort
+    private var port:Int=0
+
+    @Test fun authenticatedPhotoOverHttp(){
+        val (name,id)=createAccount()
+        assertTrue(auth.verify(tokenFor(id,"EMAIL_VERIFICATION")))
+        val token=requireNotNull(auth.login(name,original,"Android")).accessToken
+        val base="http://127.0.0.1:$port/api/v1/users/me"
+        val client=java.net.http.HttpClient.newHttpClient()
+        val uri=java.net.URI.create("$base/photo")
+        fun request(method:String,bytes:ByteArray=byteArrayOf(),signed:Boolean=true):java.net.http.HttpResponse<ByteArray>{
+            val builder=java.net.http.HttpRequest.newBuilder(uri)
+                .method(method,java.net.http.HttpRequest.BodyPublishers.ofByteArray(bytes))
+            if(method=="PUT")builder.header("Content-Type","image/png")
+            if(signed)builder.header("Authorization","Bearer $token")
+            return client.send(builder.build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray())
+        }
+        val out=java.io.ByteArrayOutputStream()
+        javax.imageio.ImageIO.write(java.awt.image.BufferedImage(64,48,1),"png",out)
+        assertEquals(401,request("PUT",out.toByteArray(),false).statusCode())
+        assertEquals(400,request("PUT",byteArrayOf(1,2,3)).statusCode())
+        val uploaded=request("PUT",out.toByteArray())
+        assertEquals(200,uploaded.statusCode())
+        assertEquals("image/jpeg",uploaded.headers().firstValue("Content-Type").orElse(""))
+        assertEquals(64,javax.imageio.ImageIO.read(uploaded.body().inputStream()).width)
+        val read=request("GET")
+        assertEquals(200,read.statusCode())
+        assertArrayEquals(uploaded.body(),read.body())
+        assertEquals(204,request("DELETE").statusCode())
+        assertEquals(404,request("GET").statusCode())
     }
 
     @Test fun ownPhotoLifecycleKeepsTheSession() {
