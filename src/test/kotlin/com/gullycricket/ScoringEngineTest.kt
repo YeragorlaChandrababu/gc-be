@@ -61,7 +61,9 @@ class ScoringEngineTest {
         assertEquals(Dismissal.SIX_OUT,after.batting.getValue(bat[0]).dismissal)
         assertEquals(bat[2],after.striker)
         assertTrue(ScoringEngine.apply(after,out.copy(dismissed=bat[2],nextBatter=null)).complete)
-        assertTrue(ScoringEngine.apply(s.copy(legalBalls=11),out.copy(nextBatter=null)).complete)
+        var finalOver=initial(1).copy(rules=s.rules.copy(overs=1,maxBowlerOvers=1))
+        repeat(5){finalOver=ScoringEngine.apply(finalOver,Delivery(bowl[0]))}
+        assertTrue(ScoringEngine.apply(finalOver,out.copy(nextBatter=null)).complete)
         assertEquals(6,ScoringEngine.apply(s.copy(freeHit=true),six).runs)
         assertEquals(7,ScoringEngine.apply(s,six.copy(type=DeliveryType.NO_BALL)).runs)
         assertTrue(runCatching{ScoringEngine.apply(s.copy(freeHit=true),out)}.isFailure)
