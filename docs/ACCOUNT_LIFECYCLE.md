@@ -23,3 +23,24 @@ Call `resolve_safety_report(ticket,decision,expected_photo)` with the reviewed U
 4. Retain a restricted removal ledger outside the restore set. After restores reapply verified removals before reconnecting users. Define backup expiry, operator contact, legal holds and response deadlines before launch. Ask users to clear local copies on each device after sync.
 
 Historical actor references, score events, revoked session IDs required by events, audit events and report references are pseudonymous and remain linkable. Shared club content is independent. This is not full anonymization of every free-text field or external copy.
+
+## In-app club reviewers
+
+Access starts empty. Verify the designated owner or admin and club separately. In a private psql session set club_id and reviewer_id to those verified UUIDs. Run only the intended statement.
+
+Grant access to one club
+
+```sql
+INSERT INTO club_moderators(organization_id,user_id)
+SELECT organization_id,user_id FROM organization_memberships
+WHERE organization_id=:'club_id' AND user_id=:'reviewer_id' AND role IN ('OWNER','ADMIN')
+ON CONFLICT DO NOTHING;
+```
+
+Revoke access
+
+```sql
+DELETE FROM club_moderators WHERE organization_id=:'club_id' AND user_id=:'reviewer_id';
+```
+
+Membership removal or demotion to member clears a grant. Transfer to admin retains an existing grant. Review grants during handoffs. The app excludes member reports targeting the reviewer. Operators must still monitor the private queue for conflicts, unassigned clubs and escalations. Review only the necessary photo. Older reports without a captured revision require manual review. Mark action taken only after completing the intervention.

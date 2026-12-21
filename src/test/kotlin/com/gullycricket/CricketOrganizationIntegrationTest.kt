@@ -123,6 +123,47 @@ class CricketOrganizationIntegrationTest {
         assertEquals("REMOVED_PHOTO",db.queryForObject("SELECT resolution FROM safety_reports WHERE target=?",String::class.java,team))
     }
 
+    @Autowired lateinit var reviews:ReviewController
+
+    @Test fun clubReviewIsScopedAndProtectsReplacements(){
+        val owner=account()
+        val reporter=account()
+        val org=organization(owner)
+        val second=organization(owner)
+        join(org,owner,reporter)
+        val team=cricket.createTeam(org,owner,TeamInput("Reported team")).id
+        db.update("INSERT INTO resource_photos(id,organization_id,team_id,image,width,height,uploaded_by) VALUES (?,?,?, ?,1,1,?)",UUID.randomUUID(),org,team,byteArrayOf(1),owner.userId)
+        privacy.report(reporter,SafetyInput(org,SafetyKind.TEAM,team,ReportReason.PHOTO))
+        privacy.report(reporter,SafetyInput(org,SafetyKind.MEMBER,owner.userId,ReportReason.ABUSE))
+        val ticket=db.queryForObject("SELECT id FROM safety_reports WHERE target=?",UUID::class.java,team)!!
+        denied(HttpStatus.FORBIDDEN){reviews.queue(owner,0)}
+        db.update("INSERT INTO club_moderators VALUES (?,?)",second,owner.userId)
+        assertTrue(reviews.queue(owner,0).body!!.isEmpty())
+        denied(HttpStatus.NOT_FOUND){reviews.photo(owner,ticket)}
+        denied(HttpStatus.NOT_FOUND){reviews.decide(owner,ticket,ReviewInput(ReviewDecision.DISMISSED))}
+        db.update("INSERT INTO club_moderators VALUES (?,?)",org,owner.userId)
+        val row=reviews.queue(owner,0).body!!.single()
+        assertEquals("Reported team",row["label"])
+        assertFalse(row.containsKey("reporter"))
+        val rev=reviews.photo(owner,ticket).body!!["revision"] as UUID
+        db.update("UPDATE resource_photos SET image=? WHERE team_id=?",byteArrayOf(2),team)
+        denied(HttpStatus.CONFLICT){reviews.decide(owner,ticket,ReviewInput(ReviewDecision.REMOVED_PHOTO,rev))}
+        denied(HttpStatus.NOT_FOUND){reviews.photo(owner,ticket)}
+        reviews.decide(owner,ticket,ReviewInput(ReviewDecision.DISMISSED))
+        denied(HttpStatus.NOT_FOUND){reviews.decide(owner,ticket,ReviewInput(ReviewDecision.DISMISSED))}
+        privacy.report(reporter,SafetyInput(org,SafetyKind.TEAM,team,ReportReason.PHOTO))
+        val next=reviews.queue(owner,0).body!!.single()["id"] as UUID
+        val current=reviews.photo(owner,next).body!!["revision"] as UUID
+        reviews.decide(owner,next,ReviewInput(ReviewDecision.REMOVED_PHOTO,current))
+        assertTrue(db.queryForList("SELECT id FROM resource_photos WHERE team_id=?",team).isEmpty())
+        assertEquals(owner.userId,db.queryForObject("SELECT actor_id FROM audit_events WHERE resource_id=? AND action='REPORT_REVIEWED'",UUID::class.java,next))
+        assertEquals(true,privacy.status(owner)["moderator"])
+        db.update("DELETE FROM club_moderators WHERE user_id=?",owner.userId)
+        assertEquals(false,privacy.status(owner)["moderator"])
+        denied(HttpStatus.FORBIDDEN){reviews.queue(owner,0)}
+        mvc.perform(get("/api/v1/moderation")).andExpect(status().isUnauthorized)
+    }
+
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")

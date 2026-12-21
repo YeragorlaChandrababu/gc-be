@@ -69,3 +69,8 @@ Batch 18: repeatable-read tournament detail progress based on the current attemp
 - [ ] Confirm retention, support contact, operator staffing, backup reconciliation and enforcement on legacy clients before public release.
 
 See [operator procedures](docs/ACCOUNT_LIFECYCLE.md).
+
+## Batch 24 · Club moderation
+
+- [x] Explicit per-club grants, private queue, version-checked photo review, decisions and reviewer audit.
+- [ ] Assign reviewers, verify handoffs and exercise operator escalation in a pilot club.

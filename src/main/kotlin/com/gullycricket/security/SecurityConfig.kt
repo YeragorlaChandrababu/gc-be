@@ -97,6 +97,8 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.GET,"/api/v1/users/me/privacy").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/users/me/terms","/api/v1/users/me/deletion","/api/v1/users/me/reports","/api/v1/users/me/blocks").authenticated()
                     .requestMatchers(HttpMethod.DELETE,"/api/v1/users/me/blocks/*").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/moderation","/api/v1/moderation/*/photo").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/moderation/*").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)

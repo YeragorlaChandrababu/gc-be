@@ -48,6 +48,7 @@ class PrivacyController(private val db:JdbcTemplate,private val encoder:Password
 
     @GetMapping("/users/me/privacy")
     fun status(@AuthenticationPrincipal p:SessionPrincipal)=mapOf(
+        "moderator" to db.queryForList("SELECT 1 FROM ${ReviewController.GRANTS} WHERE ${ReviewController.ELIGIBLE} LIMIT 1",p.userId).isNotEmpty(),
         "termsRevision" to (db.queryForList("SELECT revision FROM community_acceptances WHERE user_id=?",Int::class.java,p.userId).firstOrNull() ?: 0),
         "pending" to db.queryForList("SELECT 1 FROM deletion_requests WHERE user_id=?",p.userId).isNotEmpty(),
         "blocks" to db.queryForList("SELECT u.id,u.display_name,u.username FROM invitation_blocks b JOIN users u ON u.id=b.sender WHERE recipient=? ORDER BY u.username",p.userId)
