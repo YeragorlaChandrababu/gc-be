@@ -64,13 +64,13 @@ class PrivacyController(private val db:JdbcTemplate,private val encoder:Password
             UUID.randomUUID(),p.userId,input.organization,input.kind.name,input.target,input.reason.name)
     }
 
-    @Transactional @PostMapping("/users/me/deletion") @ResponseStatus(HttpStatus.ACCEPTED)
+    @Transactional(noRollbackFor=[ResponseStatusException::class]) @PostMapping("/users/me/deletion") @ResponseStatus(HttpStatus.ACCEPTED)
     fun requestRemoval(@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody input:RemovalInput){
         throttle(p.userId.toString(),"delete-app",5)
         submit(input,"u.id=?",p.userId,"APP")
     }
 
-    @Transactional @PostMapping("/delete-account",consumes=["application/json"]) @ResponseStatus(HttpStatus.ACCEPTED)
+    @Transactional(noRollbackFor=[ResponseStatusException::class]) @PostMapping("/delete-account",consumes=["application/json"]) @ResponseStatus(HttpStatus.ACCEPTED)
     fun web(@Valid @RequestBody input:RemovalInput,request:HttpServletRequest){
         throttle(request.remoteAddr,"delete-web",5)
         val email=input.email.trim().lowercase()

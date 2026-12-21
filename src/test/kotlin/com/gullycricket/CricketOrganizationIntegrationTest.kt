@@ -62,6 +62,9 @@ class CricketOrganizationIntegrationTest {
         val input=RemovalInput("test-passphrase-12345",confirm=true)
         denied(HttpStatus.BAD_REQUEST){privacy.requestRemoval(member,input.copy(password="wrong"))}
         denied(HttpStatus.BAD_REQUEST){privacy.requestRemoval(member,input.copy(confirm=false))}
+        // Rejected confirmations must still consume the per-account rate budget.
+        val key=Tokens.hash("delete-app:"+member.userId)
+        assertEquals(2L,db.queryForObject("SELECT sum(hits) FROM auth_rate_windows WHERE subject_hash=?",Long::class.java,key))
         assertEquals(false,privacy.status(member)["pending"])
         repeat(2){privacy.requestRemoval(member,input)}
         assertEquals(true,privacy.status(member)["pending"])
