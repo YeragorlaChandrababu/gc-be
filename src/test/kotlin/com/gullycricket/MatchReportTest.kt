@@ -34,4 +34,18 @@ class MatchReportTest {
         assertEquals(4,summary.overs.single().deliveries)
         assertEquals(6,summary.overs.single().cumulativeRuns)
     }
+
+    @Test fun reportsExcludeRetirementsFromBallsAndIdentifyFielder(){
+        val a=List(3){UUID.randomUUID()};val b=List(3){UUID.randomUUID()}
+        var state=ScoringEngine.start(1,UUID.randomUUID(),UUID.randomUUID(),a.toSet(),b.toSet(),Rules(2,3),a[0],a[1])
+        val builder=InningsReportBuilder(state,20)
+        fun record(d:Delivery){state=ScoringEngine.apply(state,d);builder.delivery(d,state)}
+        record(Delivery(b[0],dismissal=Dismissal.RETIRED_HURT,dismissed=a[0],nextBatter=a[2]))
+        record(Delivery(b[0],runs=1,dismissal=Dismissal.RUN_OUT,dismissed=a[1],nextBatter=a[0],fielder=b[2]))
+        val report=builder.report()
+        assertEquals(1,report.deliveryCount)
+        assertEquals(1,report.overs.single().deliveries)
+        assertEquals(b[2],report.fallOfWickets.single().fielderId)
+        assertEquals(1,report.fallOfWickets.single().score)
+    }
 }

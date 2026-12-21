@@ -12,7 +12,8 @@ data class TournamentInput(@field:NotBlank @field:Size(max=120) val name:String,
     @field:Min(2) @field:Max(11) val teamSize:Int=11,@field:Min(1) @field:Max(10) val winPoints:Int=2,
     @field:Min(0) @field:Max(10) val tiePoints:Int=1,@field:Min(1) @field:Max(8) val groupCount:Int=1,
     val sixOut:Boolean=format==MatchFormat.SHORT_PITCH,val wideRun:Boolean=true,
-    val noBallRun:Boolean=true,val freeHitEnabled:Boolean=true)
+    val noBallRun:Boolean=true,val freeHitEnabled:Boolean=true,
+    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false)
 data class EntryInput(val teamId:UUID,val squadId:UUID,@field:Min(1) @field:Max(32) val seed:Int,
     @field:Min(1) @field:Max(8) val groupNumber:Int=1)
 data class EntryReview(val approve:Boolean)

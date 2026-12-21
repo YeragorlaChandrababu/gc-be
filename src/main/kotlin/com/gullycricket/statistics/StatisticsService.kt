@@ -41,7 +41,7 @@ class StatisticsService(private val db:JdbcTemplate) {
       ), appearances AS (SELECT player_id,count(*) AS matches FROM selected GROUP BY player_id),
       bat AS (
        SELECT b.player_id,count(*) AS batting_innings,sum(b.runs) AS runs,sum(b.balls) AS balls_faced,
-       count(b.dismissal) AS outs,max(b.runs) AS highest,
+       count(b.dismissal) FILTER (WHERE b.dismissal <> 'RETIRED_HURT') AS outs,max(b.runs) AS highest,
        count(*) FILTER (WHERE b.runs BETWEEN 50 AND 99) AS fifties,
        count(*) FILTER (WHERE b.runs>=100) AS hundreds,sum(b.fours) AS fours,sum(b.sixes) AS sixes
        FROM finalized_batting b JOIN selected s ON s.match_id=b.match_id AND s.player_id=b.player_id GROUP BY b.player_id

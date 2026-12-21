@@ -88,4 +88,54 @@ class ScoringEngineTest {
         assertFalse(ScoringEngine.apply(s.copy(number=2,target=1),wide).complete)
         assertTrue(ScoringEngine.apply(first.copy(number=2,target=1),wide).complete)
     }
+
+    @Test fun runningAndFielders(){
+        val d=Delivery(bowl[0],runs=1,dismissal=Dismissal.RUN_OUT,dismissed=bat[0],nextBatter=bat[2],fielder=bowl[2])
+        val s=ScoringEngine.apply(initial(),d)
+        assertEquals(1,s.runs)
+        assertEquals(1,s.batting.getValue(bat[0]).runs)
+        assertEquals(0,s.bowling.getValue(bowl[0]).wickets)
+        assertEquals(bat[1],s.striker)
+        assertEquals(bat[2],s.nonStriker)
+        assertEquals(bat[2],ScoringEngine.apply(initial(),d.copy(crossed=true)).striker)
+        val wide=ScoringEngine.apply(initial(),d.copy(type=DeliveryType.WIDE,runKind=RunKind.WIDE,dismissed=bat[1]))
+        assertEquals(2,wide.wides)
+        assertEquals(0,wide.legalBalls)
+        assertEquals(bat[2],wide.striker)
+        assertTrue(runCatching{ScoringEngine.apply(initial(),d.copy(fielder=bat[1]))}.isFailure)
+        assertTrue(runCatching{ScoringEngine.apply(initial(),d.copy(dismissal=Dismissal.CAUGHT))}.isFailure)
+        assertTrue(runCatching{ScoringEngine.apply(initial().copy(number=2,target=1),d)}.isFailure)
+        var end=initial()
+        repeat(5){end=ScoringEngine.apply(end,Delivery(bowl[0]))}
+        assertEquals(bat[2],ScoringEngine.apply(end,d).striker)
+    }
+    @Test fun retirementBetweenBallsAndReturn(){
+        val s=ScoringEngine.apply(initial(),Delivery(bowl[0],runs=2))
+        val retire=Delivery(bowl[0],dismissal=Dismissal.RETIRED_HURT,dismissed=bat[0],nextBatter=bat[2])
+        val hurt=ScoringEngine.apply(s,retire)
+        assertEquals(s.legalBalls,hurt.legalBalls)
+        assertEquals(s.bowling,hurt.bowling)
+        assertEquals(0,hurt.wickets)
+        val back=ScoringEngine.apply(hurt,Delivery(bowl[0],dismissal=Dismissal.BOWLED,dismissed=bat[2],nextBatter=bat[0]))
+        assertEquals(bat[0],back.striker)
+        assertEquals(s.batting[bat[0]],back.batting[bat[0]])
+        val out=ScoringEngine.apply(s,retire.copy(dismissal=Dismissal.RETIRED_OUT))
+        assertEquals(1,out.wickets)
+        assertEquals(s.bowling,out.bowling)
+        assertFalse(bat[0] in out.replacements())
+    }
+    @Test fun optionalLocalRules(){
+        val first=initial()
+        var s=first.copy(rules=first.rules.copy(lastBatter=true,oneTip=true,consecutiveOvers=true))
+        val tip=Delivery(bowl[0],dismissal=Dismissal.ONE_TIP,dismissed=bat[0],nextBatter=bat[2],fielder=bowl[1])
+        assertTrue(runCatching{ScoringEngine.apply(first,tip)}.isFailure)
+        s=ScoringEngine.apply(s,tip)
+        s=ScoringEngine.apply(s,Delivery(bowl[0],dismissal=Dismissal.BOWLED,dismissed=bat[2]))
+        assertFalse(s.complete)
+        assertEquals(bat[1],s.striker)
+        repeat(4){s=ScoringEngine.apply(s,Delivery(bowl[0]))}
+        s=ScoringEngine.apply(s,Delivery(bowl[0],runs=1))
+        assertEquals(bat[1],s.striker)
+        assertTrue(ScoringEngine.apply(s,Delivery(bowl[0],dismissal=Dismissal.BOWLED,dismissed=bat[1])).complete)
+    }
 }

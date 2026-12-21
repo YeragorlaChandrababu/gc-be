@@ -49,3 +49,9 @@ Batch 18: repeatable-read tournament detail progress based on the current attemp
 - [x] Existing scoring protocol supports idempotent innings starts and ordered delivery batches. Preserve event IDs across retries.
 - [ ] Exercise disconnected chase, lost acknowledgement and device handover against the deployed service with two devices.
 - [ ] Finalized corrections and interrupted-match adjudication remain separate work.
+
+## Batch 21 · Local rules and dismissals
+- [x] Run-outs with completed runs, crossing and optional club fielder attribution.
+- [x] Retired hurt with return at a wicket or retirement, retired out and between-ball reporting.
+- [x] Short pitch options for one-tip catches, consecutive overs and a lone final batter. Existing fixtures keep their defaults.
+- [ ] Season fielding leaderboards, automatic retirement thresholds and configurable bowler caps.
