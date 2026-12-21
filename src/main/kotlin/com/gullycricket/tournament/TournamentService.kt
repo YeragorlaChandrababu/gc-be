@@ -39,6 +39,9 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
     fun create(org:UUID,p:SessionPrincipal,b:TournamentInput):Created {
         admin(org,p)
         val overs=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM,MatchFormat.SHORT_PITCH->b.overs}
+        if(b.maxBowlerOvers !in 0..b.overs || b.retireAt !in 0..999 ||
+            (b.maxBowlerOvers>0 && b.maxBowlerOvers*b.teamSize<b.overs) ||
+            (b.format in setOf(MatchFormat.T20,MatchFormat.ODI) && (b.maxBowlerOvers!=0 || b.retireAt!=0)))bad()
         if(b.format!=MatchFormat.SHORT_PITCH && (b.sixOut || !b.wideRun || !b.noBallRun || !b.freeHitEnabled || b.lastBatter || b.consecutiveOvers || b.oneTip))bad()
         if(b.name.isBlank() || b.name.length>120 || b.season.length>80 || b.overs!=overs || b.overs !in 1..50 ||
             b.teamSize !in 2..11 || b.winPoints !in 1..10 || b.tiePoints !in 0..b.winPoints ||
@@ -47,8 +50,8 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
             (b.competitionType !in setOf(CompetitionType.GROUP_LEAGUE,CompetitionType.GROUP_KNOCKOUT) && b.groupCount!=1))bad()
         if(b.format in setOf(MatchFormat.T20,MatchFormat.ODI) && b.teamSize<5)bad()
         val id=UUID.randomUUID()
-        db.update("INSERT INTO tournaments(id,organization_id,name,season,competition_type,format,overs,team_size,win_points,tie_points,group_count,created_by,six_out,wide_run,no_ball_run,free_hit_enabled,last_batter,consecutive_overs,one_tip) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            id,org,b.name.trim(),b.season.trim(),b.competitionType.name,b.format.name,b.overs,b.teamSize,b.winPoints,b.tiePoints,b.groupCount,p.userId,b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled,b.lastBatter,b.consecutiveOvers,b.oneTip)
+        db.update("INSERT INTO tournaments(id,organization_id,name,season,competition_type,format,overs,team_size,win_points,tie_points,group_count,created_by,six_out,wide_run,no_ball_run,free_hit_enabled,last_batter,consecutive_overs,one_tip,max_bowler_overs,retire_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            id,org,b.name.trim(),b.season.trim(),b.competitionType.name,b.format.name,b.overs,b.teamSize,b.winPoints,b.tiePoints,b.groupCount,p.userId,b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled,b.lastBatter,b.consecutiveOvers,b.oneTip,b.maxBowlerOvers,b.retireAt)
         audit(p,id,"TOURNAMENT_CREATED");return Created(id)
     }
     fun list(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
@@ -153,7 +156,8 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
             scheduledStart=b.scheduledStart,scheduledEnd=b.scheduledEnd,
             sixOut=t["six_out"] as Boolean,wideRun=t["wide_run"] as Boolean,
             noBallRun=t["no_ball_run"] as Boolean,freeHitEnabled=t["free_hit_enabled"] as Boolean,
-            lastBatter=t["last_batter"] as Boolean,consecutiveOvers=t["consecutive_overs"] as Boolean,oneTip=t["one_tip"] as Boolean))
+            lastBatter=t["last_batter"] as Boolean,consecutiveOvers=t["consecutive_overs"] as Boolean,oneTip=t["one_tip"] as Boolean,
+            maxBowlerOvers=t["max_bowler_overs"] as Int,retireAt=t["retire_at"] as Int))
         db.update("UPDATE matches SET kind='TOURNAMENT' WHERE id=?",match.id)
         db.update("INSERT INTO tournament_fixture_matches(organization_id,tournament_id,fixture_id,match_id) VALUES (?,?,?,?)",org,id,fixture,match.id)
         db.update("UPDATE tournament_fixtures SET current_match_id=? WHERE id=?",match.id,fixture)

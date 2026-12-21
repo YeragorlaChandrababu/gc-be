@@ -11,6 +11,36 @@ class ScoringEngineTest {
     private val home=UUID.randomUUID()
     private val away=UUID.randomUUID()
     private fun initial(overs:Int=2)=ScoringEngine.start(1,home,away,bat.toSet(),bowl.toSet(),Rules(overs,3),bat[0],bat[1])
+    @Test fun thresholdPreservesStrikeFiguresAndAllowsReturn(){
+        val start=initial().copy(rules=Rules(2,3,retireAt=3))
+        val run=Delivery(bowl[0],runs=3,nextBatter=bat[2])
+        val s=ScoringEngine.apply(start,run)
+        assertEquals(bat[1],s.striker)
+        assertEquals(bat[2],s.nonStriker)
+        assertEquals(0,s.wickets)
+        assertTrue(s.batting.getValue(bat[0]).retiredAtLimit)
+        val back=ScoringEngine.apply(s,Delivery(bowl[0],dismissal=Dismissal.BOWLED,dismissed=bat[1],nextBatter=bat[0]))
+        assertEquals(3,back.batting.getValue(bat[0]).runs)
+        assertNull(back.batting.getValue(bat[0]).dismissal)
+        assertFalse(back.needsRetirement(Delivery(bowl[0],runs=1)))
+        assertFalse(start.copy(target=3).needsRetirement(run))
+        assertFalse(start.copy(legalBalls=11).needsRetirement(run))
+        assertFalse(start.needsRetirement(run.copy(runKind=RunKind.BYE)))
+        assertTrue(runCatching{ScoringEngine.apply(start,run.copy(nextBatter=null))}.isFailure)
+        val nb=ScoringEngine.apply(start,run.copy(type=DeliveryType.NO_BALL,runs=4,boundary=true))
+        assertEquals(5,nb.runs)
+        assertEquals(0,nb.legalBalls)
+        assertTrue(nb.freeHit)
+        assertEquals(bat[2],nb.striker)
+    }
+    @Test fun customCapOnlyCountsLegalBalls(){
+        var s=initial().copy(rules=Rules(2,3,maxBowlerOvers=1,consecutiveOvers=true))
+        repeat(5){s=ScoringEngine.apply(s,Delivery(bowl[0]))}
+        s=ScoringEngine.apply(s,Delivery(bowl[0],DeliveryType.WIDE,RunKind.WIDE))
+        s=ScoringEngine.apply(s,Delivery(bowl[0]))
+        assertTrue(runCatching{ScoringEngine.apply(s,Delivery(bowl[0]))}.isFailure)
+        assertEquals(7,ScoringEngine.apply(s,Delivery(bowl[1])).legalBalls)
+    }
     @Test fun illegalBallsAndFreeHit() {
         var s=ScoringEngine.apply(initial(),Delivery(bowl[0],DeliveryType.NO_BALL,RunKind.BAT,4,true))
         assertEquals(5,s.runs);assertEquals(0,s.legalBalls);assertTrue(s.freeHit)

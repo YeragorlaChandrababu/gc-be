@@ -6,6 +6,20 @@ import org.junit.jupiter.api.Test
 import java.util.UUID
 
 class MatchReportTest {
+    @Test fun thresholdSplitsPartnershipWithoutWicket(){
+        val a=(1..3).map{UUID.randomUUID()};val b=(1..3).map{UUID.randomUUID()}
+        val start=ScoringEngine.start(1,UUID.randomUUID(),UUID.randomUUID(),a.toSet(),b.toSet(),Rules(2,3,retireAt=4),a[0],a[1])
+        val builder=InningsReportBuilder(start,5)
+        val ball=Delivery(b[0],runs=4,boundary=true,nextBatter=a[2])
+        val state=ScoringEngine.apply(start,ball)
+        builder.delivery(ball,state)
+        val single=Delivery(b[0],runs=1)
+        builder.delivery(single,ScoringEngine.apply(state,single))
+        val report=builder.report()
+        assertTrue(report.recentDeliveries.first().retiredAtLimit)
+        assertEquals(listOf(4,1),report.partnerships.map{it.runs})
+        assertTrue(report.fallOfWickets.isEmpty())
+    }
     @Test fun wicketsPartnershipsAndIllegalBallsUseEffectiveSnapshots() {
         val a=(1..3).map{UUID.randomUUID()};val b=(1..3).map{UUID.randomUUID()}
         var state=ScoringEngine.start(1,UUID.randomUUID(),UUID.randomUUID(),a.toSet(),b.toSet(),Rules(2,3),a[0],a[1])

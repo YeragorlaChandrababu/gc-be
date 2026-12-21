@@ -74,3 +74,9 @@ See [operator procedures](docs/ACCOUNT_LIFECYCLE.md).
 
 - [x] Explicit per-club grants, private queue, version-checked photo review, decisions and reviewer audit.
 - [ ] Assign reviewers, verify handoffs and exercise operator escalation in a pilot club.
+
+## Batch 25 · Innings limits
+
+- [x] Optional bowler caps and retirement thresholds for T5, T10, Custom and Short pitch matches and tournament fixtures.
+- [x] Retirement on threshold crossing with a new batter in the same event. Winning, final and wicket balls take priority. No forced retirement without an unused batter. Returning batters retain figures.
+- [ ] Pilot offline replay across two devices. Upgrade scorers before enabling retirement on new fixtures.

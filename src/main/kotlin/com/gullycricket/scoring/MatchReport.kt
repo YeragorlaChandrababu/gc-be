@@ -4,7 +4,7 @@ import java.util.UUID
 
 data class DeliverySummary(val sequence:Int,val over:Int,val ball:Int,val strikerId:UUID,val bowlerId:UUID,
     val type:DeliveryType,val runKind:RunKind,val boundary:Boolean,val runsAdded:Int,
-    val dismissal:Dismissal?,val dismissed:UUID?,val score:Int,val wickets:Int,val fielderId:UUID?=null)
+    val dismissal:Dismissal?,val dismissed:UUID?,val score:Int,val wickets:Int,val fielderId:UUID?=null,val retiredAtLimit:Boolean=false)
 data class OverSummary(val number:Int,val runs:Int,val wickets:Int,val legalBalls:Int,val deliveries:Int,val cumulativeRuns:Int,val cumulativeWickets:Int=0,val bowlerId:UUID?=null,val balls:List<String> = emptyList(),val chargedRuns:Int=0)
 data class WicketSummary(val number:Int,val score:Int,val legalBalls:Int,val batterId:UUID,val dismissal:Dismissal,val bowlerId:UUID,val batterRuns:Int,val batterBalls:Int,val fielderId:UUID?=null)
 data class PartnershipSummary(val batterOne:UUID,val batterTwo:UUID,val runs:Int,val legalBalls:Int,val endedByWicket:Boolean,val oneRuns:Int,val twoRuns:Int,val oneBalls:Int,val twoBalls:Int)
@@ -45,9 +45,10 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
         val runs=after.runs-before.runs
         val outs=after.wickets-before.wickets
         val legal=after.legalBalls-before.legalBalls
+        val limit=before.needsRetirement(d)
         sequence++
         recent.addLast(DeliverySummary(sequence,over,ball,before.striker,d.bowler,d.type,d.runKind,d.boundary,
-            runs,d.dismissal,d.dismissed,after.runs,after.wickets,d.fielder))
+            runs,d.dismissal,d.dismissed,after.runs,after.wickets,d.fielder,limit))
         if(recent.size>recentLimit)recent.removeFirst()
         if(!d.retirement()){
         deliveries++
@@ -69,6 +70,8 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
             val out=requireNotNull(d.dismissed)
             val batter=after.batting.getValue(out)
             if(outs>0)wickets.add(WicketSummary(after.wickets,after.runs,after.legalBalls,out,d.dismissal,d.bowler,batter.runs,batter.balls,d.fielder))
+        }
+        if(d.dismissal!=null || limit){
             partnerships.add(partnership(after,outs>0))
             pairOpen=!after.complete
             if(pairOpen){

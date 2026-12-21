@@ -7,12 +7,12 @@ enum class Dismissal { BOWLED, CAUGHT, LBW, STUMPED, HIT_WICKET, RUN_OUT, SIX_OU
 enum class RunKind { BAT, BYE, LEG_BYE, WIDE }
 data class Rules(val overs:Int,val teamSize:Int,val maxBowlerOvers:Int=overs,val freeHitEnabled:Boolean=true,
     val sixOut:Boolean=false,val wideRun:Boolean=true,val noBallRun:Boolean=true,
-    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false)
+    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val retireAt:Int=0)
 data class Delivery(val bowler:UUID,val type:DeliveryType=DeliveryType.LEGAL,
     val runKind:RunKind=RunKind.BAT,val runs:Int=0,val boundary:Boolean=false,
     val dismissal:Dismissal?=null,val dismissed:UUID?=null,val nextBatter:UUID?=null,
     val fielder:UUID?=null,val crossed:Boolean=false)
-data class Batting(val runs:Int=0,val balls:Int=0,val fours:Int=0,val sixes:Int=0,val dismissal:Dismissal?=null)
+data class Batting(val runs:Int=0,val balls:Int=0,val fours:Int=0,val sixes:Int=0,val dismissal:Dismissal?=null,val retiredAtLimit:Boolean=false)
 data class Bowling(val balls:Int=0,val runs:Int=0,val wickets:Int=0,val wides:Int=0,val noBalls:Int=0)
 data class InningsState(val number:Int,val battingTeam:UUID,val bowlingTeam:UUID,val battingPlayers:Set<UUID>,
     val bowlingPlayers:Set<UUID>,val rules:Rules,val striker:UUID,val nonStriker:UUID,val target:Int?=null,
@@ -25,6 +25,17 @@ class InvalidDelivery(message:String):IllegalArgumentException(message)
 fun Rules.wicketLimit()=if(lastBatter)teamSize else teamSize-1
 fun InningsState.replacements()=battingPlayers.filter{it !in batting || batting[it]?.dismissal==Dismissal.RETIRED_HURT}
 fun Delivery.retirement()=dismissal==Dismissal.RETIRED_HURT || dismissal==Dismissal.RETIRED_OUT
+
+// Only unused players enter automatically. Retired players can return at a later wicket.
+fun InningsState.needsRetirement(d:Delivery):Boolean {
+    val limit=rules.retireAt
+    if(limit<=0 || complete || d.dismissal!=null || d.runKind!=RunKind.BAT || d.type==DeliveryType.WIDE)return false
+    val prior=batting.getValue(striker).runs
+    if(prior>=limit || prior+d.runs<limit || battingPlayers.all{it in batting})return false
+    if(d.type==DeliveryType.LEGAL && legalBalls+1>=rules.overs*6)return false
+    val penalty=if(d.type==DeliveryType.NO_BALL && rules.noBallRun)1 else 0
+    return target==null || runs+d.runs+penalty<target
+}
 
 object ScoringEngine {
     private fun replaceBatter(s:InningsState,d:Delivery,bat:MutableMap<UUID,Batting>,strike:UUID,other:UUID,complete:Boolean):Pair<UUID,UUID>{
@@ -42,14 +53,14 @@ object ScoringEngine {
         val incoming=d.nextBatter
         check(incoming!=null && incoming in s.replacements(),"Select an eligible incoming batter")
         val next=requireNotNull(incoming)
-        bat[next]=bat[next]?.copy(dismissal=null)?:Batting()
+        bat[next]=bat[next]?.copy(dismissal=null,retiredAtLimit=false)?:Batting()
         return if(out==strike)next to other else strike to next
     }
     private fun check(condition:Boolean, message:String) { if(!condition) throw InvalidDelivery(message) }
     fun start(number:Int,battingTeam:UUID,bowlingTeam:UUID,batting:Set<UUID>,bowling:Set<UUID>,
         rules:Rules,striker:UUID,nonStriker:UUID,target:Int?=null):InningsState {
         check(number in 1..2 && rules.overs in 1..50 && rules.teamSize in 2..11 &&
-            rules.maxBowlerOvers in 1..rules.overs,"Invalid innings rules")
+            rules.maxBowlerOvers in 1..rules.overs && rules.retireAt in 0..999,"Invalid innings rules")
         check(batting.size==rules.teamSize && bowling.size==rules.teamSize &&
             batting.intersect(bowling).isEmpty() && battingTeam!=bowlingTeam,"Invalid lineups")
         check(striker!=nonStriker && striker in batting && nonStriker in batting,"Invalid opening batters")
@@ -87,7 +98,8 @@ object ScoringEngine {
         else check(s.currentBowler==d.bowler,"Bowler change within over is unsupported")
         val oldBowling=s.bowling[d.bowler]?:Bowling()
         check(oldBowling.balls<s.rules.maxBowlerOvers*6,"Bowler limit reached")
-        if(d.dismissal==null) check(d.dismissed==null && d.nextBatter==null,"Unexpected wicket fields")
+        val retire=s.needsRetirement(d)
+        if(d.dismissal==null) check(d.dismissed==null && (retire || d.nextBatter==null),"Unexpected wicket fields")
         else {
             check(!d.boundary && (d.runs==0 || d.dismissal==Dismissal.RUN_OUT),"Only run-outs can include completed runs")
             check(d.dismissed==s.striker || (d.dismissal==Dismissal.RUN_OUT && d.dismissed==s.nonStriker),"Invalid dismissed batter")
@@ -127,6 +139,14 @@ object ScoringEngine {
             val ends=replaceBatter(s,d,bat,striker,nonStriker,complete)
             striker=ends.first
             nonStriker=ends.second
+        }
+        if(retire){
+            val next=d.nextBatter
+            check(next!=null && next in s.battingPlayers && next !in bat,"Select a new batter for retirement")
+            requireNotNull(next)
+            bat[s.striker]=bat.getValue(s.striker).copy(dismissal=Dismissal.RETIRED_HURT,retiredAtLimit=true)
+            bat[next]=Batting()
+            if(striker==s.striker)striker=next else nonStriker=next
         }
         val overEnd=legal && balls%6==0
         if(overEnd && !complete) { val temp=striker;striker=nonStriker;nonStriker=temp }

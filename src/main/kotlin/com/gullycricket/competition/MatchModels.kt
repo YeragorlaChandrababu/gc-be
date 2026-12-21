@@ -18,7 +18,7 @@ data class MatchInput(val homeTeamId:UUID,val awayTeamId:UUID,val venueId:UUID,
  @field:Min(2) @field:Max(11) val teamSize:Int=11,val scheduledStart:Instant,val scheduledEnd:Instant,
     val sixOut:Boolean=format==MatchFormat.SHORT_PITCH,val wideRun:Boolean=true,
     val noBallRun:Boolean=true,val freeHitEnabled:Boolean=true,
-    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false)
+    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val maxBowlerOvers:Int=0,val retireAt:Int=0)
 data class LineupInput(@field:Size(min=2,max=11) val playing:List<UUID>,
  @field:Size(max=20) val substitutes:List<UUID> = emptyList(),val captainId:UUID,val viceCaptainId:UUID?=null)
 data class OfficialInput(val userId:UUID,val role:OfficialRole)
