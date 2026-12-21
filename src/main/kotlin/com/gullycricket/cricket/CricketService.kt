@@ -110,13 +110,14 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun players(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed,COALESCE(user_id=?,false) AS mine,(SELECT id FROM player_claims c WHERE c.player_id=players.id AND c.claimant_id=? AND c.status='PENDING') AS pending_claim,(SELECT string_agg(t.name,', ' ORDER BY t.name) FROM team_memberships m JOIN teams t ON t.id=m.team_id WHERE m.player_id=players.id AND m.left_at IS NULL) AS active_teams,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=players.id) AS photo_version FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",p.userId,p.userId,org,limit,offset)
+        return db.queryForList("SELECT id,display_name,batting_style,bowling_style,playing_role,user_id IS NOT NULL AS claimed,COALESCE(user_id=?,false) AS mine,(SELECT id FROM player_claims c WHERE c.player_id=players.id AND c.claimant_id=? AND c.status='PENDING') AS pending_claim,EXISTS(SELECT 1 FROM players linked WHERE linked.user_id=?) AS account_linked,COALESCE((SELECT string_agg(t.name,', ' ORDER BY t.name) FROM team_memberships m JOIN teams t ON t.id=m.team_id WHERE m.player_id=players.id AND m.left_at IS NULL),'') AS active_teams,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=players.id) AS photo_version FROM players WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",p.userId,p.userId,p.userId,org,limit,offset)
     }
     @Transactional
     fun claim(org:UUID,player:UUID,p:SessionPrincipal):Created {
         lock(org); requireMember(org,p)
         val row=db.queryForList("SELECT user_id FROM players WHERE organization_id=? AND id=?",org,player).firstOrNull() ?: missing()
         if(row["user_id"]!=null) conflict()
+        if(db.queryForObject("SELECT EXISTS(SELECT 1 FROM players WHERE user_id=?)",Boolean::class.java,p.userId)==true) conflict()
         val pending=db.query("SELECT id FROM player_claims WHERE organization_id=? AND player_id=? AND claimant_id=? AND status='PENDING'",{rs,_->rs.getObject(1,UUID::class.java)},org,player,p.userId).firstOrNull()
         if(pending!=null)return Created(pending)
         val id=UUID.randomUUID()
@@ -127,7 +128,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun claims(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); val r=requireMember(org,p)
-        return db.queryForList("SELECT id,player_id,claimant_id,status,requested_at,reviewed_at,(SELECT display_name FROM players WHERE id=player_claims.player_id) AS player_name,(SELECT display_name FROM users WHERE id=player_claims.claimant_id) AS claimant_name FROM player_claims WHERE organization_id=? AND (CAST(? AS boolean) OR claimant_id=?) ORDER BY (status='PENDING') DESC,requested_at DESC,id LIMIT ? OFFSET ?",org,r!="MEMBER",p.userId,limit,offset)
+        return db.queryForList("SELECT id,player_id,claimant_id,status,requested_at,reviewed_at,(SELECT display_name FROM players WHERE id=player_claims.player_id) AS player_name,(SELECT display_name FROM users WHERE id=player_claims.claimant_id) AS claimant_name,(SELECT username FROM users WHERE id=player_claims.claimant_id) AS claimant_username FROM player_claims WHERE organization_id=? AND (CAST(? AS boolean) OR claimant_id=?) ORDER BY (status='PENDING') DESC,requested_at DESC,id LIMIT ? OFFSET ?",org,r!="MEMBER",p.userId,limit,offset)
     }
     @Transactional
     fun review(org:UUID,id:UUID,p:SessionPrincipal,b:ClaimReview) {

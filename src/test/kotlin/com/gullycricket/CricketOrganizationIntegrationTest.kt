@@ -18,6 +18,12 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import java.util.UUID
 
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+
+@AutoConfigureMockMvc
 @Testcontainers
 @SpringBootTest(properties=["spring.datasource.password=test-only"])
 class CricketOrganizationIntegrationTest {
@@ -25,6 +31,7 @@ class CricketOrganizationIntegrationTest {
         @Container @ServiceConnection @JvmStatic
         val postgres=PostgreSQLContainer<Nothing>("postgres:17-alpine")
     }
+    @Autowired lateinit var mvc:MockMvc
     @Autowired lateinit var db:JdbcTemplate
     @Autowired lateinit var auth:AuthService
     @Autowired lateinit var cricket:CricketService
@@ -138,6 +145,31 @@ class CricketOrganizationIntegrationTest {
         assertEquals(0L,notifications.inbox(stranger,50,0,false).unread)
         assertTrue(auth.changePassword(member,"test-passphrase-12345","new-passphrase-12345"))
         assertTrue(auth.sessions(member).isEmpty())
+    }
+
+    @Test fun directoryHttpContract(){
+        val owner=account()
+        val org=organization(owner)
+        val username=db.queryForObject("SELECT username FROM users WHERE id=?",String::class.java,owner.userId)!!
+        val bearer="Bearer "+requireNotNull(auth.login(username,"test-passphrase-12345",null)).accessToken
+        val base="/api/v1/organizations/$org"
+        val player=cricket.createPlayer(org,owner,PlayerInput("First")).id
+        val team=cricket.createTeam(org,owner,TeamInput("Club")).id
+        val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
+        cricket.addRoster(org,team,owner,RosterInput(player,7))
+        for((kind,id) in mapOf("players" to player,"teams" to team,"venues" to venue)){
+            val key=if(kind=="players")"displayName" else "name"
+            val route="$base/$kind/$id"
+            val type=kind.dropLast(1).uppercase()
+            mvc.perform(get("$base/photos/$type/$id").header("Authorization",bearer)).andExpect(status().isNoContent)
+            mvc.perform(put(route).header("Authorization",bearer).contentType("application/json").content("""{"$key":"Updated"}""")).andExpect(status().isNoContent)
+            mvc.perform(post("$route/edit").header("Authorization",bearer).contentType("application/json").content("""{"$key":"Revised"}""")).andExpect(status().isNoContent)
+            val list=mvc.perform(get("$base/$kind").header("Authorization",bearer)).andExpect(status().isOk)
+                .andExpect(jsonPath("$[0].created_at").exists())
+                .andExpect(jsonPath("$[0]."+if(kind=="players")"display_name" else "name").value("Revised"))
+            if(kind=="teams")list.andExpect(jsonPath("$[0].roster_count").value(1)).andExpect(jsonPath("$[0].squads").value(0))
+            if(kind=="players")list.andExpect(jsonPath("$[0].active_teams").value("Club"))
+        }
     }
 
     @Test fun directoryEditsRequireOrganizationManagement(){

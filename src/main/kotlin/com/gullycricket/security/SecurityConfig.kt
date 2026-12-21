@@ -47,6 +47,7 @@ class SecurityConfig {
                         "/api/v1/organizations/*/players","/api/v1/organizations/*/player-claims","/api/v1/organizations/*/teams",
                         "/api/v1/organizations/*/teams/*/roster","/api/v1/organizations/*/venues").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/organizations","/api/v1/organizations/*/invitations","/api/v1/organization-invitations/*/decision",
+                        "/api/v1/organizations/*/players/*/edit","/api/v1/organizations/*/teams/*/edit","/api/v1/organizations/*/venues/*/edit",
                         "/api/v1/organizations/*/transfer-owner","/api/v1/organizations/*/players","/api/v1/organizations/*/players/*/claims",
                         "/api/v1/organizations/*/player-claims/*/review","/api/v1/organizations/*/teams",
                         "/api/v1/organizations/*/teams/*/roster","/api/v1/organizations/*/venues").authenticated()

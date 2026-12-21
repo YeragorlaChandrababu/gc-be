@@ -56,8 +56,17 @@ class CricketController(private val service:CricketService) {
     fun jersey(@PathVariable org:UUID,@PathVariable team:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:RosterInput)=service.jersey(org,team,id,p,b)
     @PutMapping("/organizations/{org}/players/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun editPlayer(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:PlayerInput)=service.updatePlayer(org,id,p,b)
+
+    @PostMapping("/organizations/{org}/players/{id}/edit") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editPlayerById(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:PlayerInput)=service.updatePlayer(org,id,p,b)
     @PutMapping("/organizations/{org}/teams/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun editTeam(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:TeamInput)=service.updateTeam(org,id,p,b)
+
+    @PostMapping("/organizations/{org}/teams/{id}/edit") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editTeamById(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:TeamInput)=service.updateTeam(org,id,p,b)
     @PutMapping("/organizations/{org}/venues/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun editVenue(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:VenueInput)=service.updateVenue(org,id,p,b)
+
+    @PostMapping("/organizations/{org}/venues/{id}/edit") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun editVenueById(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:VenueInput)=service.updateVenue(org,id,p,b)
 }
