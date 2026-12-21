@@ -42,3 +42,10 @@ Batch 16: public scorecard adds aggregate wide/no-ball/bye/leg-bye totals to exi
 Batch 17: authenticated, revision-consistent report endpoint with effective-delivery commentary, per-over runs and wickets, fall of wickets and partnerships; excludes undone deliveries and uses persisted scoring states. Recent commentary bounded to 100 per innings; pathological journals above 10,000 effective events require a future paginated reporting path. No schema or deployment changes.
 
 Batch 18: repeatable-read tournament detail progress based on the current attempt per generated fixture, complete private/public knockout bracket projections independent of fixture paging, and integration tests for replay counting and sanitized public projections. No database migration.
+
+## Batch 20 · Scoring reliability
+
+- [x] Check the five-bowler minimum for T20 and ODI during scheduling and readiness, ahead of innings start. Small teams retain custom and short-pitch formats.
+- [x] Existing scoring protocol supports idempotent innings starts and ordered delivery batches. Preserve event IDs across retries.
+- [ ] Exercise disconnected chase, lost acknowledgement and device handover against the deployed service with two devices.
+- [ ] Finalized corrections and interrupted-match adjudication remain separate work.

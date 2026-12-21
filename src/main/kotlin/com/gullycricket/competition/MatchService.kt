@@ -100,6 +100,7 @@ class MatchService(private val db:JdbcTemplate) {
         if(b.format!=MatchFormat.SHORT_PITCH && (b.sixOut || !b.wideRun || !b.noBallRun || !b.freeHitEnabled))bad()
         if(b.homeTeamId==b.awayTeamId || b.overs!=expected || b.overs !in 1..50 || b.teamSize !in 2..11 ||
             !b.scheduledEnd.isAfter(b.scheduledStart) || Duration.between(b.scheduledStart,b.scheduledEnd)>Duration.ofDays(1)) bad()
+        requireBowlingCapacity(b.format.name,b.teamSize)
         teamExists(org,b.homeTeamId);teamExists(org,b.awayTeamId)
         if(!exists("SELECT id FROM venues WHERE organization_id=? AND id=?",org,b.venueId)) missing()
         listOf(b.homeTeamId to b.homeSquadId,b.awayTeamId to b.awaySquadId).forEach{(team,squad)->
@@ -130,6 +131,10 @@ class MatchService(private val db:JdbcTemplate) {
             FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
             JOIN venues v ON v.id=m.venue_id LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
             WHERE m.organization_id=? ORDER BY m.scheduled_start DESC,m.id LIMIT ? OFFSET ?""",org,limit,offset)
+    }
+    private fun requireBowlingCapacity(format:String,size:Int) {
+        if(format in setOf("T20","ODI") && size<5)
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INSUFFICIENT_BOWLING_CAPACITY")
     }
     private fun scheduled(m:Map<String,Any>) { if(m["status"]!="SCHEDULED") conflict() }
     private fun side(m:Map<String,Any>,team:UUID):UUID? = when(team) {
@@ -179,6 +184,7 @@ class MatchService(private val db:JdbcTemplate) {
     fun ready(org:UUID,id:UUID,p:SessionPrincipal) {
         admin(org,p);val m=match(org,id);scheduled(m)
         val size=(m["team_size"] as Number).toInt()
+        requireBowlingCapacity(m["format"] as String,size)
         listOf(m["home_team_id"] as UUID,m["away_team_id"] as UUID).forEach{team->
             val rows=db.queryForList("SELECT player_id,selection FROM match_lineups WHERE match_id=? AND team_id=?",id,team)
             val squad=side(m,team)

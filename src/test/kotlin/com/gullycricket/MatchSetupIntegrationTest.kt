@@ -70,6 +70,9 @@ class MatchSetupIntegrationTest {
         matches.replaceSquad(org,home,squad,coach,SquadPlayers(h))
         val start=Instant.parse("2027-01-01T09:00:00Z")
         val b=MatchInput(home,away,venue,homeSquadId=squad,format=MatchFormat.T5,overs=5,teamSize=2,scheduledStart=start,scheduledEnd=start.plusSeconds(3600))
+        for((format,overs) in listOf(MatchFormat.T20 to 20,MatchFormat.ODI to 50)){
+            denied(HttpStatus.BAD_REQUEST){matches.schedule(org,owner,b.copy(format=format,overs=overs,teamSize=4))}
+        }
         val id=matches.schedule(org,owner,b).id
         denied(HttpStatus.CONFLICT){matches.schedule(org,owner,b)}
         denied(HttpStatus.NOT_FOUND){matches.details(org,id,outsider)}
