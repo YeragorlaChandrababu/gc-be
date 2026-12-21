@@ -149,6 +149,8 @@ class CricketOrganizationIntegrationTest {
         db.update("UPDATE resource_photos SET image=? WHERE team_id=?",byteArrayOf(2),team)
         denied(HttpStatus.CONFLICT){reviews.decide(owner,ticket,ReviewInput(ReviewDecision.REMOVED_PHOTO,rev))}
         denied(HttpStatus.NOT_FOUND){reviews.photo(owner,ticket)}
+        repeat(2){privacy.report(reporter,SafetyInput(org,SafetyKind.TEAM,team,ReportReason.PHOTO))}
+        assertEquals(2,reviews.queue(owner,0).body!!.size)
         reviews.decide(owner,ticket,ReviewInput(ReviewDecision.DISMISSED))
         denied(HttpStatus.NOT_FOUND){reviews.decide(owner,ticket,ReviewInput(ReviewDecision.DISMISSED))}
         privacy.report(reporter,SafetyInput(org,SafetyKind.TEAM,team,ReportReason.PHOTO))
