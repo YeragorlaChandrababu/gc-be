@@ -96,7 +96,8 @@ class MatchService(private val db:JdbcTemplate) {
     @Transactional
     fun schedule(org:UUID,p:SessionPrincipal,b:MatchInput):Created {
         admin(org,p)
-        val expected=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM->b.overs}
+        val expected=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM,MatchFormat.SHORT_PITCH->b.overs}
+        if(b.format!=MatchFormat.SHORT_PITCH && (b.sixOut || !b.wideRun || !b.noBallRun || !b.freeHitEnabled))bad()
         if(b.homeTeamId==b.awayTeamId || b.overs!=expected || b.overs !in 1..50 || b.teamSize !in 2..11 ||
             !b.scheduledEnd.isAfter(b.scheduledStart) || Duration.between(b.scheduledStart,b.scheduledEnd)>Duration.ofDays(1)) bad()
         teamExists(org,b.homeTeamId);teamExists(org,b.awayTeamId)
@@ -107,8 +108,8 @@ class MatchService(private val db:JdbcTemplate) {
         if(exists("SELECT id FROM matches WHERE organization_id=? AND status NOT IN ('CANCELLED','ABANDONED') AND scheduled_start<? AND scheduled_end>? AND (venue_id=? OR home_team_id IN (?,?) OR away_team_id IN (?,?))",
             org,Timestamp.from(b.scheduledEnd),Timestamp.from(b.scheduledStart),b.venueId,b.homeTeamId,b.awayTeamId,b.homeTeamId,b.awayTeamId)) conflict()
         val id=UUID.randomUUID()
-        db.update("INSERT INTO matches(id,organization_id,home_team_id,away_team_id,venue_id,home_squad_id,away_squad_id,kind,format,overs,team_size,scheduled_start,scheduled_end,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            id,org,b.homeTeamId,b.awayTeamId,b.venueId,b.homeSquadId,b.awaySquadId,b.kind.name,b.format.name,b.overs,b.teamSize,Timestamp.from(b.scheduledStart),Timestamp.from(b.scheduledEnd),p.userId)
+        db.update("INSERT INTO matches(id,organization_id,home_team_id,away_team_id,venue_id,home_squad_id,away_squad_id,kind,format,overs,team_size,scheduled_start,scheduled_end,created_by,six_out,wide_run,no_ball_run,free_hit_enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            id,org,b.homeTeamId,b.awayTeamId,b.venueId,b.homeSquadId,b.awaySquadId,b.kind.name,b.format.name,b.overs,b.teamSize,Timestamp.from(b.scheduledStart),Timestamp.from(b.scheduledEnd),p.userId,b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled)
         history(id,p,null,"SCHEDULED",null)
         return Created(id)
     }

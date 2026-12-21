@@ -42,4 +42,48 @@ class ScoringEngineTest {
         repeat(5){tie=ScoringEngine.apply(tie,Delivery(bat[0]))}
         assertEquals("TIE",result(s,tie).outcome)
     }
+
+    @Test fun shortPitchSixIsAnExplicitWicket(){
+        val first=initial()
+        val s=first.copy(rules=first.rules.copy(sixOut=true))
+        val six=Delivery(bowl[0],runs=6,boundary=true)
+        val out=Delivery(bowl[0],dismissal=Dismissal.SIX_OUT,dismissed=bat[0],nextBatter=bat[2])
+        assertEquals(6,ScoringEngine.apply(first,six).runs)
+        assertTrue(runCatching{ScoringEngine.apply(first,out)}.isFailure)
+        assertTrue(runCatching{ScoringEngine.apply(s,six)}.isFailure)
+        assertTrue(runCatching{ScoringEngine.apply(s,out.copy(nextBatter=null))}.isFailure)
+        val after=ScoringEngine.apply(s,out)
+        assertEquals(0,after.runs)
+        assertEquals(1,after.wickets)
+        assertEquals(1,after.legalBalls)
+        assertEquals(1,after.bowling.getValue(bowl[0]).wickets)
+        assertEquals(0,after.batting.getValue(bat[0]).sixes)
+        assertEquals(Dismissal.SIX_OUT,after.batting.getValue(bat[0]).dismissal)
+        assertEquals(bat[2],after.striker)
+        assertTrue(ScoringEngine.apply(after,out.copy(dismissed=bat[2],nextBatter=null)).complete)
+        assertTrue(ScoringEngine.apply(s.copy(legalBalls=11),out.copy(nextBatter=null)).complete)
+        assertEquals(6,ScoringEngine.apply(s.copy(freeHit=true),six).runs)
+        assertEquals(7,ScoringEngine.apply(s,six.copy(type=DeliveryType.NO_BALL)).runs)
+        assertTrue(runCatching{ScoringEngine.apply(s.copy(freeHit=true),out)}.isFailure)
+    }
+    @Test fun optionalPenaltiesDoNotConsumeBalls(){
+        val first=initial()
+        val s=first.copy(rules=first.rules.copy(wideRun=false,noBallRun=false,freeHitEnabled=false))
+        val wide=Delivery(bowl[0],DeliveryType.WIDE,RunKind.WIDE)
+        val dot=ScoringEngine.apply(s,wide)
+        assertEquals(0,dot.runs)
+        assertEquals(0,dot.legalBalls)
+        assertEquals(0,dot.wides)
+        val single=ScoringEngine.apply(dot,wide.copy(runs=1))
+        assertEquals(1,single.wides)
+        assertEquals(1,single.bowling.getValue(bowl[0]).runs)
+        assertEquals(bat[1],single.striker)
+        val nb=ScoringEngine.apply(single,Delivery(bowl[0],DeliveryType.NO_BALL,runs=4,boundary=true))
+        assertEquals(5,nb.runs)
+        assertEquals(0,nb.legalBalls)
+        assertEquals(0,nb.noBalls)
+        assertFalse(nb.freeHit)
+        assertFalse(ScoringEngine.apply(s.copy(number=2,target=1),wide).complete)
+        assertTrue(ScoringEngine.apply(first.copy(number=2,target=1),wide).complete)
+    }
 }

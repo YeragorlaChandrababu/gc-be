@@ -56,7 +56,7 @@ internal class InningsReportBuilder(initial:InningsState,private val recentLimit
             runs==0->"·"
             else->runs.toString()
         }
-        tokens.getOrPut(over){mutableListOf()}.add(if(outs==0)token else if(runs==0)"W" else "$token+W")
+        tokens.getOrPut(over){mutableListOf()}.add(if(d.dismissal==Dismissal.SIX_OUT)"6W" else if(outs==0)token else if(runs==0 && legal==1)"W" else "$token+W")
         val previous=overs[over]?:OverSummary(over,0,0,0,0,before.runs)
         overs[over]=previous.copy(runs=previous.runs+runs,wickets=previous.wickets+outs,
             legalBalls=previous.legalBalls+legal,deliveries=previous.deliveries+1,cumulativeRuns=after.runs,cumulativeWickets=after.wickets,bowlerId=d.bowler,

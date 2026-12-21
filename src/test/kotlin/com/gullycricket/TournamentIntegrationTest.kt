@@ -91,7 +91,7 @@ class TournamentIntegrationTest {
         invite(org,owner,scorer)
         val a=team(org,owner,"A");val b=team(org,owner,"B")
         val venue=cricket.createVenue(org,owner,VenueInput("Ground")).id
-        val t=tournaments.create(org,owner,TournamentInput("League",format=MatchFormat.CUSTOM,overs=1,teamSize=2)).id
+        val t=tournaments.create(org,owner,TournamentInput("League",format=MatchFormat.SHORT_PITCH,overs=1,teamSize=2,wideRun=false,noBallRun=false,freeHitEnabled=false)).id
         denied(HttpStatus.NOT_FOUND){tournaments.detail(org,t,outsider)}
         denied(HttpStatus.FORBIDDEN){tournaments.register(org,t,scorer,EntryInput(a.id,a.squad,1))}
         tournaments.register(org,t,owner,EntryInput(a.id,a.squad,1))
@@ -110,6 +110,9 @@ class TournamentIntegrationTest {
         val start=Instant.parse("2027-02-01T10:00:00Z")
         val schedule=FixtureSchedule(venue,start,start.plusSeconds(3600))
         val cancelled=tournaments.schedule(org,t,fixture,owner,schedule).id
+        val settings=matches.details(org,cancelled,owner)
+        assertEquals(true,settings["six_out"])
+        for(key in listOf("wide_run","no_ball_run","free_hit_enabled"))assertEquals(false,settings[key])
         denied(HttpStatus.CONFLICT){tournaments.schedule(org,t,fixture,owner,schedule)}
         matches.cancel(org,cancelled,owner,CancelInput("Weather"))
         assertEquals(1L,(tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>)["replayRequired"])

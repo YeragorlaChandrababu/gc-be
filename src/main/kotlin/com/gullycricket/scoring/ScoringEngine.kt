@@ -3,9 +3,10 @@ package com.gullycricket.scoring
 import java.util.UUID
 
 enum class DeliveryType { LEGAL, WIDE, NO_BALL }
-enum class Dismissal { BOWLED, CAUGHT, LBW, STUMPED, HIT_WICKET, RUN_OUT }
+enum class Dismissal { BOWLED, CAUGHT, LBW, STUMPED, HIT_WICKET, RUN_OUT, SIX_OUT }
 enum class RunKind { BAT, BYE, LEG_BYE, WIDE }
-data class Rules(val overs:Int,val teamSize:Int,val maxBowlerOvers:Int=overs,val freeHitEnabled:Boolean=true)
+data class Rules(val overs:Int,val teamSize:Int,val maxBowlerOvers:Int=overs,val freeHitEnabled:Boolean=true,
+    val sixOut:Boolean=false,val wideRun:Boolean=true,val noBallRun:Boolean=true)
 data class Delivery(val bowler:UUID,val type:DeliveryType=DeliveryType.LEGAL,
     val runKind:RunKind=RunKind.BAT,val runs:Int=0,val boundary:Boolean=false,
     val dismissal:Dismissal?=null,val dismissed:UUID?=null,val nextBatter:UUID?=null)
@@ -40,6 +41,10 @@ object ScoringEngine {
         check(!d.boundary || (d.runs==4 || (d.runs==6 && d.runKind==RunKind.BAT)),"Invalid boundary")
         check(d.runs!=6 || d.boundary,"Unsupported completed runs")
         val legal=d.type==DeliveryType.LEGAL
+        // A six-out is an explicit wicket so replay, statistics and undo all see the same event.
+        val sixOut=s.rules.sixOut && legal && !s.freeHit
+        check(!sixOut || d.runs!=6,"Record six out and choose the incoming batter")
+        check(d.dismissal!=Dismissal.SIX_OUT || (sixOut && d.runKind==RunKind.BAT),"Six out is unavailable on this ball")
         val overStart=s.legalBalls%6==0 && s.currentBowler==null
         if(overStart) check(s.previousBowler!=d.bowler,"Consecutive overs by same bowler")
         else check(s.currentBowler==d.bowler,"Bowler change within over is unsupported")
@@ -57,7 +62,11 @@ object ScoringEngine {
             }
             check(d.dismissal in allowed,"Dismissal not permitted")
         }
-        val penalty=if(legal)0 else 1
+        val penalty=when(d.type){
+            DeliveryType.LEGAL->0
+            DeliveryType.WIDE->if(s.rules.wideRun)1 else 0
+            DeliveryType.NO_BALL->if(s.rules.noBallRun)1 else 0
+        }
         val added=d.runs+penalty
         val score=s.runs+added
         val wickets=s.wickets+if(d.dismissal!=null)1 else 0
@@ -94,9 +103,9 @@ object ScoringEngine {
             balls=oldBowling.balls+if(legal)1 else 0,runs=oldBowling.runs+bowlerRuns,
             wickets=oldBowling.wickets+if(credited)1 else 0,
             wides=oldBowling.wides+if(d.type==DeliveryType.WIDE)added else 0,
-            noBalls=oldBowling.noBalls+if(d.type==DeliveryType.NO_BALL)1 else 0))
+            noBalls=oldBowling.noBalls+if(d.type==DeliveryType.NO_BALL)penalty else 0))
         return s.copy(striker=striker,nonStriker=nonStriker,runs=score,wickets=wickets,legalBalls=balls,
-            wides=s.wides+if(d.type==DeliveryType.WIDE)added else 0,noBalls=s.noBalls+if(d.type==DeliveryType.NO_BALL)1 else 0,
+            wides=s.wides+if(d.type==DeliveryType.WIDE)added else 0,noBalls=s.noBalls+if(d.type==DeliveryType.NO_BALL)penalty else 0,
             byes=s.byes+if(d.runKind==RunKind.BYE)d.runs else 0,legByes=s.legByes+if(d.runKind==RunKind.LEG_BYE)d.runs else 0,
             freeHit=s.rules.freeHitEnabled && (d.type==DeliveryType.NO_BALL || (s.freeHit && !legal)),
             currentBowler=if(overEnd)null else d.bowler,previousBowler=if(overEnd)d.bowler else s.previousBowler,
