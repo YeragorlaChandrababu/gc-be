@@ -7,7 +7,7 @@ enum class Dismissal { BOWLED, CAUGHT, LBW, STUMPED, HIT_WICKET, RUN_OUT, SIX_OU
 enum class RunKind { BAT, BYE, LEG_BYE, WIDE }
 data class Rules(val overs:Int,val teamSize:Int,val maxBowlerOvers:Int=overs,val freeHitEnabled:Boolean=true,
     val sixOut:Boolean=false,val wideRun:Boolean=true,val noBallRun:Boolean=true,
-    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val retireAt:Int=0)
+    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val retireAt:Int=0,val guardRotation:Boolean=false)
 data class Delivery(val bowler:UUID,val type:DeliveryType=DeliveryType.LEGAL,
     val runKind:RunKind=RunKind.BAT,val runs:Int=0,val boundary:Boolean=false,
     val dismissal:Dismissal?=null,val dismissed:UUID?=null,val nextBatter:UUID?=null,
@@ -35,6 +35,18 @@ fun InningsState.needsRetirement(d:Delivery):Boolean {
     if(d.type==DeliveryType.LEGAL && legalBalls+1>=rules.overs*6)return false
     val penalty=if(d.type==DeliveryType.NO_BALL && rules.noBallRun)1 else 0
     return target==null || runs+d.runs+penalty<target
+}
+
+// Reserve enough alternating slots for every over left after this selection.
+fun InningsState.canFinishRotation(candidate:UUID):Boolean {
+    if(!rules.guardRotation || rules.consecutiveOvers || currentBowler!=null)return true
+    val left=rules.overs-legalBalls/6-1
+    if(left<=0)return true
+    return bowlingPlayers.sumOf{player->
+        val available=rules.maxBowlerOvers-(bowling[player]?.balls?:0)/6-(if(player==candidate)1 else 0)
+        val slots=if(player==candidate)left/2 else (left+1)/2
+        minOf(available.coerceAtLeast(0),slots)
+    }>=left
 }
 
 object ScoringEngine {
@@ -99,6 +111,7 @@ object ScoringEngine {
         val oldBowling=s.bowling[d.bowler]?:Bowling()
         check(oldBowling.balls<s.rules.maxBowlerOvers*6,"Bowler limit reached")
         val retire=s.needsRetirement(d)
+        check(s.canFinishRotation(d.bowler),"Choose a bowler who leaves a legal rotation")
         if(d.dismissal==null) check(d.dismissed==null && (retire || d.nextBatter==null),"Unexpected wicket fields")
         else {
             check(!d.boundary && (d.runs==0 || d.dismissal==Dismissal.RUN_OUT),"Only run-outs can include completed runs")

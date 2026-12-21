@@ -139,7 +139,8 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
         val rules=Rules(overs,(m["team_size"] as Number).toInt(),cap,
             freeHitEnabled=m["free_hit_enabled"] as Boolean,sixOut=m["six_out"] as Boolean,
             wideRun=m["wide_run"] as Boolean,noBallRun=m["no_ball_run"] as Boolean,
-            lastBatter=m["last_batter"] as Boolean,consecutiveOvers=m["consecutive_overs"] as Boolean,oneTip=m["one_tip"] as Boolean,retireAt=m["retire_at"] as Int)
+            lastBatter=m["last_batter"] as Boolean,consecutiveOvers=m["consecutive_overs"] as Boolean,oneTip=m["one_tip"] as Boolean,retireAt=m["retire_at"] as Int,
+            guardRotation=(m["max_bowler_overs"] as Int)>0)
         if(players(id,bowling).size*cap<overs)fail(HttpStatus.BAD_REQUEST,"INSUFFICIENT_BOWLING_CAPACITY")
         val state=validated{ScoringEngine.start(number,batting,bowling,players(id,batting),players(id,bowling),rules,b.striker,b.nonStriker,if(number==2)current[0].runs+1 else null)}
         return append(id,p,m,b.eventId,"START",b,state,"IN_PROGRESS")

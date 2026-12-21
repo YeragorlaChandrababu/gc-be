@@ -33,6 +33,14 @@ class ScoringEngineTest {
         assertTrue(nb.freeHit)
         assertEquals(bat[2],nb.striker)
     }
+    @Test fun avoidLeavingOneBowlerForTwoOvers(){
+        var s=initial(6).copy(rules=Rules(6,3,maxBowlerOvers=2,guardRotation=true))
+        for(i in listOf(0,1,0))repeat(6){s=ScoringEngine.apply(s,Delivery(bowl[i]))}
+        assertFalse(s.canFinishRotation(bowl[1]))
+        assertTrue(runCatching{ScoringEngine.apply(s,Delivery(bowl[1]))}.isFailure)
+        for(i in listOf(2,1,2))repeat(6){s=ScoringEngine.apply(s,Delivery(bowl[i]))}
+        assertTrue(s.complete)
+    }
     @Test fun customCapOnlyCountsLegalBalls(){
         var s=initial().copy(rules=Rules(2,3,maxBowlerOvers=1,consecutiveOvers=true))
         repeat(5){s=ScoringEngine.apply(s,Delivery(bowl[0]))}
