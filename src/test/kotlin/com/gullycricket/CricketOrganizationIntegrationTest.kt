@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.dao.DataAccessException
 import org.springframework.web.server.ResponseStatusException
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
@@ -75,6 +76,51 @@ class CricketOrganizationIntegrationTest {
         mvc.perform(post("/api/v1/delete-account").contentType("application/json")
             .content("""{"email":"$email","password":"test-passphrase-12345","confirm":true}""")).andExpect(status().isAccepted)
         assertEquals(true,privacy.status(owner)["pending"])
+    }
+
+    @Test fun erasureRequiresExactRequestAndHandoff(){
+        val owner=account()
+        val successor=account()
+        val org=organization(owner)
+        join(org,owner,successor)
+        val player=cricket.createPlayer(org,owner,PlayerInput("Private name")).id
+        val claim=cricket.claim(org,player,owner).id
+        cricket.transfer(org,owner,OwnerInput(successor.userId))
+        cricket.review(org,claim,successor,ClaimReview(true,"Verified"))
+        cricket.transfer(org,successor,OwnerInput(owner.userId))
+        val id=owner.userId
+        val email=db.queryForObject("SELECT email FROM users WHERE id=?",String::class.java,id)
+        fun erase() { db.queryForList("SELECT erase_requested_account(?,(SELECT requested_at FROM deletion_requests WHERE user_id=?))",id,id) }
+        assertThrows(DataAccessException::class.java){erase()}
+        privacy.accept(owner,CommunityTerms(1))
+        assertEquals(1,privacy.status(owner)["termsRevision"])
+        privacy.requestRemoval(owner,RemovalInput("test-passphrase-12345",confirm=true))
+        assertThrows(DataAccessException::class.java){erase()}
+        assertEquals(true,privacy.status(owner)["pending"])
+        cricket.transfer(org,owner,OwnerInput(successor.userId))
+        erase()
+        assertNull(auth.login(requireNotNull(email),"test-passphrase-12345",null))
+        assertEquals("DELETED",db.queryForObject("SELECT status FROM users WHERE id=?",String::class.java,id))
+        assertTrue(db.queryForList("SELECT id FROM user_sessions WHERE user_id=?",id).isEmpty())
+        assertEquals("Former player",db.queryForObject("SELECT display_name FROM players WHERE id=? AND user_id IS NULL",String::class.java,player))
+        assertEquals(1,cricket.members(org,successor,10,0).size)
+        assertThrows(DataAccessException::class.java){erase()}
+    }
+
+    @Test fun moderationProtectsNewerImages(){
+        val owner=account()
+        val org=organization(owner)
+        val team=cricket.createTeam(org,owner,TeamInput("Test XI")).id
+        fun upload(){db.update("INSERT INTO resource_photos(id,organization_id,team_id,image,width,height,uploaded_by) VALUES (?,?,?, ?,1,1,?)",UUID.randomUUID(),org,team,byteArrayOf(1),owner.userId)}
+        upload()
+        privacy.report(owner,SafetyInput(org,SafetyKind.TEAM,team,ReportReason.PHOTO))
+        fun resolve(){db.queryForList("SELECT resolve_safety_report(r.id,'REMOVED_PHOTO',p.updated_at) FROM safety_reports r JOIN resource_photos p ON r.target=p.team_id WHERE r.target=?",team)}
+        db.update("UPDATE resource_photos SET updated_at=now()+interval '1 hour' WHERE team_id=?",team)
+        assertThrows(DataAccessException::class.java){resolve()}
+        db.update("UPDATE resource_photos SET updated_at=now()-interval '1 hour' WHERE team_id=?",team)
+        resolve()
+        assertTrue(db.queryForList("SELECT id FROM resource_photos WHERE team_id=?",team).isEmpty())
+        assertEquals("REMOVED_PHOTO",db.queryForObject("SELECT resolution FROM safety_reports WHERE target=?",String::class.java,team))
     }
 
     private fun account():SessionPrincipal {

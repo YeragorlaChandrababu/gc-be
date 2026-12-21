@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
+data class CommunityTerms(val revision:Int)
 data class RemovalInput(@field:Size(min=1,max=128) val password:String,
     @field:Size(max=254) val email:String="",val confirm:Boolean=false)
 enum class ReportReason { PHOTO, ABUSE, SPAM, PRIVACY, OTHER }
@@ -26,8 +27,28 @@ data class BlockInput(val sender:UUID)
 class PrivacyController(private val db:JdbcTemplate,private val encoder:PasswordEncoder,private val rate:AuthRateLimiter) {
     private val dummy=encoder.encode(UUID.randomUUID().toString())
 
+    @PostMapping("/users/me/terms") @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun accept(@AuthenticationPrincipal p:SessionPrincipal,@RequestBody terms:CommunityTerms){
+        if(terms.revision!=1)throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        db.update("""INSERT INTO community_acceptances(user_id,revision) VALUES (?,?)
+          ON CONFLICT(user_id) DO UPDATE SET revision=excluded.revision,accepted_at=now()
+          WHERE community_acceptances.revision<excluded.revision""",p.userId,terms.revision)
+    }
+
+    @GetMapping("/privacy",produces=["text/html;charset=UTF-8"])
+    fun notice()="""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gully Cricket | Privacy and community rules</title>
+<style>body{font:17px/1.55 system-ui;max-width:40rem;margin:auto;padding:1rem;color:#12382f}a{color:#00684e}</style>
+<h1>Gully Cricket</h1><h2>Privacy during testing</h2>
+<p>Your configured server uses your email, username, password hash and sessions for sign-in, recovery and security. Verification messages use the operator’s mail service. Profiles, photos, memberships and scoring records support club play. Club members can view shared records. Public matches can expose player names and scores to anyone.</p>
+<p>Devices store cached data and unsent scores. Sync before clearing app storage. The operator processes reports, diagnostics and security records and manages backups. Contact the server operator who provided access for privacy questions or a copy of their retention schedule.</p>
+<p><a href="/api/v1/delete-account">Request account deletion</a>. Operators review club ownership and scoring handoff before clearing sign-in data, personal photos and linked profile details. Pseudonymous historical references, shared club material, reports and backups can remain. Backup expiry depends on the server operator.</p>
+<h2>Community rules · Version 1</h2>
+<p>Only share content you have permission to use. Obtain consent for identifiable people and guardian permission for minors. No harassment, hate, sexual exploitation, threats, impersonation, spam or disclosure of private information. Report abuse from club options. Operators may remove content or restrict access.</p></html>"""
+
     @GetMapping("/users/me/privacy")
     fun status(@AuthenticationPrincipal p:SessionPrincipal)=mapOf(
+        "termsRevision" to (db.queryForList("SELECT revision FROM community_acceptances WHERE user_id=?",Int::class.java,p.userId).firstOrNull() ?: 0),
         "pending" to db.queryForList("SELECT 1 FROM deletion_requests WHERE user_id=?",p.userId).isNotEmpty(),
         "blocks" to db.queryForList("SELECT u.id,u.display_name,u.username FROM invitation_blocks b JOIN users u ON u.id=b.sender WHERE recipient=? ORDER BY u.username",p.userId)
     )

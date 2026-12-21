@@ -60,10 +60,12 @@ Batch 18: repeatable-read tournament detail progress based on the current attemp
 
 - [x] Password-confirmed requests from Android and GET /api/v1/delete-account. Repeated submissions retain the first request.
 - [x] Private reports on club records and members. Blocking declines pending invitations from that sender and prevents new ones across clubs.
-- [ ] Before public release assign an operator, publish contact, retention and response times, automate erasure and validate backup expiry. Requests alone do not erase anything.
+- [ ] Before public release assign an operator, publish contact, retention and response times, validate operator erasure and validate backup expiry. Requests alone do not erase anything.
 
-### Operator review on the private database
+## Batch 23 · Operator controls
 
-Review `SELECT user_id,requested_at,source FROM deletion_requests ORDER BY requested_at` and `SELECT id,organization_id,kind,target,reason,created_at FROM safety_reports WHERE reviewed_at IS NULL ORDER BY created_at`. Keep reporter identity private. Inspect the referenced club record and photo, remove violating material via authorized management tools, escalate repeat abuse and mark reviewed_at only after action. Invitation blocks do not hide shared club records.
+- [x] Guarded account erasure with club and scoring handoff checks. Private moderation decisions with photo replacement protection.
+- [x] Test privacy notice at /api/v1/privacy and versioned community acceptance records.
+- [ ] Confirm retention, support contact, operator staffing, backup reconciliation and enforcement on legacy clients before public release.
 
-For deletion, verify ownership handoff and active scoring, notify the requester via verified contact, revoke sessions and recovery tokens, purge profile, credentials, media, mail and personal records, anonymize retained shared match references and audit the outcome. Keep requests open until erasure is verified. Reconcile outstanding removals after any restore. Do not delete user rows directly. This workflow still needs a tested erasure tool and operator sign-off.
+See [operator procedures](docs/ACCOUNT_LIFECYCLE.md).
