@@ -40,6 +40,40 @@ class CricketOrganizationIntegrationTest {
     @Autowired lateinit var profiles:ProfileService
     @Autowired lateinit var media:MediaService
 
+    @Autowired lateinit var privacy:PrivacyController
+
+    @Test fun privacyRequestsAreScopedAndIdempotent(){
+        val owner=account()
+        val member=account()
+        val org=organization(owner)
+        val other=organization(owner)
+        join(org,owner,member)
+        val report=SafetyInput(org,SafetyKind.MEMBER,owner.userId,ReportReason.ABUSE)
+        denied(HttpStatus.NOT_FOUND){privacy.report(member,report.copy(organization=other))}
+        repeat(2){privacy.report(member,report)}
+        assertEquals(1,db.queryForList("SELECT id FROM safety_reports WHERE reporter=?",member.userId).size)
+        val invitation=cricket.invite(other,owner,InvitationInput(member.userId,OrganizationRole.MEMBER))
+        privacy.block(member,BlockInput(owner.userId))
+        assertTrue(cricket.invitations(member,10,0).isEmpty())
+        denied(HttpStatus.CONFLICT){cricket.decideInvitation(invitation.id,member,DecisionInput(true))}
+        denied(HttpStatus.NOT_FOUND){cricket.invite(other,owner,InvitationInput(member.userId,OrganizationRole.MEMBER))}
+        privacy.unblock(member,owner.userId)
+        join(other,owner,member)
+        val input=RemovalInput("test-passphrase-12345",confirm=true)
+        denied(HttpStatus.BAD_REQUEST){privacy.requestRemoval(member,input.copy(password="wrong"))}
+        denied(HttpStatus.BAD_REQUEST){privacy.requestRemoval(member,input.copy(confirm=false))}
+        assertEquals(false,privacy.status(member)["pending"])
+        repeat(2){privacy.requestRemoval(member,input)}
+        assertEquals(true,privacy.status(member)["pending"])
+        assertEquals(false,privacy.status(owner)["pending"])
+        mvc.perform(get("/api/v1/delete-account")).andExpect(status().isOk)
+        mvc.perform(get("/api/v1/users/me/privacy")).andExpect(status().isUnauthorized)
+        val email=db.queryForObject("SELECT email FROM users WHERE id=?",String::class.java,owner.userId)
+        mvc.perform(post("/api/v1/delete-account").contentType("application/json")
+            .content("""{"email":"$email","password":"test-passphrase-12345","confirm":true}""")).andExpect(status().isAccepted)
+        assertEquals(true,privacy.status(owner)["pending"])
+    }
+
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")

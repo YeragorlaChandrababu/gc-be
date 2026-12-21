@@ -55,3 +55,15 @@ Batch 18: repeatable-read tournament detail progress based on the current attemp
 - [x] Retired hurt with return at a wicket or retirement, retired out and between-ball reporting.
 - [x] Short pitch options for one-tip catches, consecutive overs and a lone final batter. Existing fixtures keep their defaults.
 - [ ] Season fielding leaderboards, automatic retirement thresholds and configurable bowler caps.
+
+## Batch 22 · Privacy and safety
+
+- [x] Password-confirmed requests from Android and GET /api/v1/delete-account. Repeated submissions retain the first request.
+- [x] Private reports on club records and members. Blocking declines pending invitations from that sender and prevents new ones across clubs.
+- [ ] Before public release assign an operator, publish contact, retention and response times, automate erasure and validate backup expiry. Requests alone do not erase anything.
+
+### Operator review on the private database
+
+Review `SELECT user_id,requested_at,source FROM deletion_requests ORDER BY requested_at` and `SELECT id,organization_id,kind,target,reason,created_at FROM safety_reports WHERE reviewed_at IS NULL ORDER BY created_at`. Keep reporter identity private. Inspect the referenced club record and photo, remove violating material via authorized management tools, escalate repeat abuse and mark reviewed_at only after action. Invitation blocks do not hide shared club records.
+
+For deletion, verify ownership handoff and active scoring, notify the requester via verified contact, revoke sessions and recovery tokens, purge profile, credentials, media, mail and personal records, anonymize retained shared match references and audit the outcome. Keep requests open until erasure is verified. Reconcile outstanding removals after any restore. Do not delete user rows directly. This workflow still needs a tested erasure tool and operator sign-off.

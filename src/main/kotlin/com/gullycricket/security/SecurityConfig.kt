@@ -92,6 +92,11 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT,"/api/v1/users/me/notification-preferences","/api/v1/users/me/followed-matches/*").authenticated()
                     .requestMatchers(HttpMethod.DELETE,"/api/v1/users/me/followed-matches/*").authenticated()
                     .requestMatchers(HttpMethod.POST,"/api/v1/users/me/notifications/*/read","/api/v1/users/me/notifications/read-all").authenticated()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/delete-account").permitAll()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/delete-account").permitAll()
+                    .requestMatchers(HttpMethod.GET,"/api/v1/users/me/privacy").authenticated()
+                    .requestMatchers(HttpMethod.POST,"/api/v1/users/me/deletion","/api/v1/users/me/reports","/api/v1/users/me/blocks").authenticated()
+                    .requestMatchers(HttpMethod.DELETE,"/api/v1/users/me/blocks/*").authenticated()
                     .anyRequest().denyAll()
             }
             .addFilterBefore(BearerFilter(auth),UsernamePasswordAuthenticationFilter::class.java)

@@ -57,7 +57,8 @@ class CricketService(private val db:JdbcTemplate) {
         manage(org,p,b.role==OrganizationRole.ADMIN)
         if(b.role==OrganizationRole.OWNER) bad()
         if(role(org,b.userId)!=null) conflict()
-        if(db.query("SELECT id FROM users WHERE id=? AND status='ACTIVE'",{rs,_->rs.getObject(1,UUID::class.java)},b.userId).isEmpty()) missing()
+        if(db.query("SELECT id FROM users WHERE id=? AND status='ACTIVE' FOR NO KEY UPDATE",{rs,_->rs.getObject(1,UUID::class.java)},b.userId).isEmpty()) missing()
+        if(db.queryForList("SELECT 1 FROM invitation_blocks WHERE recipient=? AND sender=?",b.userId,p.userId).isNotEmpty()) missing()
         db.update("UPDATE organization_invitations SET status='EXPIRED',decided_at=now() WHERE organization_id=? AND invited_user_id=? AND status='PENDING' AND expires_at<=now()",org,b.userId)
         val id=UUID.randomUUID()
         if(db.update("INSERT INTO organization_invitations(id,organization_id,invited_user_id,invited_by,role) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",id,org,b.userId,p.userId,b.role.name)!=1) conflict()
@@ -66,13 +67,13 @@ class CricketService(private val db:JdbcTemplate) {
     }
     fun invitations(p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset)
-        return db.queryForList("SELECT i.id,i.organization_id,o.name AS organization_name,i.role,i.expires_at FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id WHERE i.invited_user_id=? AND i.status='PENDING' AND i.expires_at>now() ORDER BY i.created_at,i.id LIMIT ? OFFSET ?",p.userId,limit,offset)
+        return db.queryForList("SELECT i.id,i.invited_by,i.organization_id,o.name AS organization_name,i.role,i.expires_at FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id WHERE i.invited_user_id=? AND i.status='PENDING' AND i.expires_at>now() ORDER BY i.created_at,i.id LIMIT ? OFFSET ?",p.userId,limit,offset)
     }
     @Transactional
     fun decideInvitation(id:UUID,p:SessionPrincipal,b:DecisionInput) {
         val org=db.query("SELECT organization_id FROM organization_invitations WHERE id=? AND invited_user_id=?",{rs,_->rs.getObject(1,UUID::class.java)},id,p.userId).firstOrNull() ?: missing()
         lock(org)
-        val row=db.queryForList("SELECT role,invited_by FROM organization_invitations WHERE id=? AND invited_user_id=? AND status='PENDING' AND expires_at>now()",id,p.userId).firstOrNull() ?: conflict()
+        val row=db.queryForList("SELECT role,invited_by FROM organization_invitations WHERE id=? AND invited_user_id=? AND status='PENDING' AND expires_at>now() FOR UPDATE",id,p.userId).firstOrNull() ?: conflict()
         if(b.accept) {
             val inviterRole=role(org,row["invited_by"] as UUID)
             if(inviterRole!="OWNER" && (inviterRole!="ADMIN" || row["role"]=="ADMIN")) conflict()
