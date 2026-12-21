@@ -80,7 +80,7 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
             }
         },id)
         val summary=card(id,m)
-        return MatchReport(id,summary.revision,summary.status,builders.values.map{it.report()},summary.result,summary.finalized)
+        return MatchReport(id,summary.revision,summary.status,builders.values.map{it.report()},summary.result,summary.finalized,summary)
     }
     @Transactional(readOnly=true)
     fun events(org:UUID,id:UUID,p:SessionPrincipal,after:Long,limit:Int):List<EventView> {

@@ -179,6 +179,8 @@ class MatchSetupIntegrationTest {
         assertEquals("Away XI",matches.matches(org,owner,100,0).first{it["id"]==id}["winner"])
         assertEquals("Away XI",publicScores.list(100,0,"RESULTS").first{it.id==id}.result?.winner)
         val publicCard=publicScores.scorecard(id)
+        assertEquals(publicCard.match.home,publicCard.match.tossWinner)
+        assertEquals("BAT",publicCard.match.tossDecision)
         assertEquals("Away XI",publicCard.result?.winner)
         assertEquals(2,publicCard.innings[0].runs)
         assertEquals(6,publicCard.innings[0].legalBalls)
