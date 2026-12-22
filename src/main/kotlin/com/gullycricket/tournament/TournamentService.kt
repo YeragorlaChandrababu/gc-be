@@ -58,6 +58,16 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         member(org,p);page(limit,offset)
         return db.queryForList("SELECT * FROM tournaments WHERE organization_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",org,limit,offset)
     }
+    // Bind irreversible queued progression to the entries, squads and results the organizer saw.
+    internal fun progressVersion(id:UUID):String {
+        val entries=db.queryForList("""SELECT e.team_id,e.status,e.squad_id,e.seed,e.group_number,s.player_id
+            FROM tournament_entries e LEFT JOIN squad_members s ON s.squad_id=e.squad_id
+            WHERE e.tournament_id=? ORDER BY e.team_id,s.player_id""",id)
+        val fixtures=db.queryForList("""SELECT f.id,f.current_match_id,m.status,m.revision,r.outcome,r.winner_team_id
+            FROM tournament_fixtures f LEFT JOIN matches m ON m.id=f.current_match_id
+            LEFT JOIN match_results r ON r.match_id=m.id WHERE f.tournament_id=? ORDER BY f.id""",id)
+        return UUID.nameUUIDFromBytes("$id|$entries|$fixtures".toByteArray()).toString()
+    }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun detail(org:UUID,id:UUID,p:SessionPrincipal):Map<String,Any> {
         member(org,p)
@@ -88,7 +98,7 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
             LEFT JOIN matches m ON m.id=f.current_match_id LEFT JOIN match_results r ON r.match_id=m.id
             WHERE f.organization_id=? AND f.tournament_id=? AND f.phase='KNOCKOUT' ORDER BY f.round_number,f.slot
         """.trimIndent(),org,id)
-        return t+mapOf("fixtureProgress" to (progress+("total" to progress.values.sum())),"bracket" to bracket)
+        return t+mapOf("progressVersion" to progressVersion(id),"fixtureProgress" to (progress+("total" to progress.values.sum())),"bracket" to bracket)
     }
     @Transactional
     fun register(org:UUID,id:UUID,p:SessionPrincipal,b:EntryInput) {

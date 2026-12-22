@@ -64,7 +64,10 @@ class TournamentIntegrationTest {
             cricket.addRoster(org,id,owner,RosterInput(player,it));player
         }
         val squad=matches.createSquad(org,id,owner,SquadInput("$name squad","2027")).id
-        matches.replaceSquad(org,id,squad,owner,SquadPlayers(players.take(2)))
+        val mapper=com.fasterxml.jackson.databind.ObjectMapper()
+        val selection=ClubChange(UUID.randomUUID(),"selection",mapper.valueToTree(SquadPlayers(players.take(2))),squad,id,mapper.createArrayNode())
+        repeat(2){changes.applyChange(org,owner,selection)}
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,selection.copy(commandId=UUID.randomUUID()))}
         return Team(id,squad,players.take(2),players.last())
     }
     private fun invite(org:UUID,owner:SessionPrincipal,scorer:SessionPrincipal) {
@@ -99,8 +102,17 @@ class TournamentIntegrationTest {
         repeat(2){changes.applyChange(org,owner,request)}
         tournaments.register(org,t,owner,EntryInput(b.id,b.squad,2))
         denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
-        tournaments.review(org,t,a.id,owner,EntryReview(true));tournaments.review(org,t,b.id,owner,EntryReview(true))
-        tournaments.generate(org,t,owner)
+        val mapper=com.fasterxml.jackson.databind.ObjectMapper()
+        fun generation()=ClubChange(UUID.randomUUID(),"generate",mapper.createObjectNode(),t,
+            before=mapper.createObjectNode().put("version",tournaments.detail(org,t,owner)["progressVersion"].toString()))
+        val stale=generation()
+        for(side in listOf(a,b)){
+            val review=ClubChange(UUID.randomUUID(),"review",mapper.valueToTree(EntryReview(true)),t,side.id)
+            repeat(2){changes.applyChange(org,owner,review)}
+        }
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,stale)}
+        val generate=generation()
+        repeat(2){changes.applyChange(org,owner,generate)}
         denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
         matches.replaceSquad(org,a.id,a.squad,owner,SquadPlayers(a.players+listOf(a.reserve)))
         matches.replaceSquad(org,b.id,b.squad,owner,SquadPlayers(b.players+listOf(b.reserve)))

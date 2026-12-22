@@ -302,7 +302,11 @@ class CricketOrganizationIntegrationTest {
         val bytes=java.io.ByteArrayOutputStream().also{javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8,8,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",it)}.toByteArray()
         val photo=ImageNormalizer.normalize(bytes)
         denied(HttpStatus.FORBIDDEN){media.put(org,team,PhotoResource.TEAM,member,photo)}
-        media.put(org,team,PhotoResource.TEAM,owner,photo)
+        val mapper=com.fasterxml.jackson.databind.ObjectMapper()
+        val upload=ClubChange(UUID.randomUUID(),"photo",mapper.createObjectNode().put("type","TEAM").put("image",java.util.Base64.getEncoder().encodeToString(bytes)),team,
+            before=mapper.createObjectNode().putNull("version"))
+        repeat(2){changes.applyChange(org,owner,upload)}
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,upload.copy(commandId=UUID.randomUUID()))}
         assertArrayEquals(photo.bytes,media.get(org,team,PhotoResource.TEAM,member))
         denied(HttpStatus.NOT_FOUND){media.get(org,team,PhotoResource.TEAM,stranger)}
         media.remove(org,team,PhotoResource.TEAM,owner)

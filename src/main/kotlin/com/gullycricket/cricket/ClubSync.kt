@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.gullycricket.competition.*
 import com.gullycricket.identity.SessionPrincipal
+import com.gullycricket.platform.MediaService
+import com.gullycricket.platform.PhotoResource
+import com.gullycricket.platform.ImageNormalizer
+import com.gullycricket.identity.AuthRateLimiter
 import com.gullycricket.tournament.TournamentInput
 import com.gullycricket.tournament.TournamentService
 import jakarta.validation.Validator
@@ -21,6 +25,7 @@ data class ClubChange(val commandId:UUID,val kind:String,val body:JsonNode,
 @RestController
 class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
     private val matches:MatchService,private val tournaments:TournamentService,
+    private val media:MediaService,private val rate:AuthRateLimiter,
     private val json:ObjectMapper,private val validator:Validator) {
     private fun conflict():Nothing=throw ResponseStatusException(HttpStatus.CONFLICT,"STATE_CONFLICT")
     private fun invalid():Nothing=throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_REQUEST")
@@ -38,7 +43,7 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
         val role=db.queryForList("SELECT role FROM organization_memberships WHERE organization_id=? AND user_id=?",org,p.userId)
             .singleOrNull()?.get("role")?:throw ResponseStatusException(HttpStatus.FORBIDDEN)
         // Team managers, coaches and claimants must pass the same domain checks as online callers.
-        val scoped=c.kind in setOf("lineup","claim","withdraw","entry")
+        val scoped=c.kind in setOf("lineup","claim","withdraw","entry","selection","photo")
         if(!scoped && role !in setOf("ADMIN","OWNER"))
             throw ResponseStatusException(HttpStatus.FORBIDDEN)
         val hash=java.security.MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(c))
@@ -48,7 +53,8 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
         }
         val id=c.target
         val rosterEdit=c.kind=="jersey" || c.kind=="endRoster"
-        if(id!=null && !scoped && !rosterEdit){
+        val competition=c.kind in setOf("review","schedule","generate","advance","finish")
+        if(id!=null && !scoped && !rosterEdit && !competition){
             val fields=when(c.kind){
                 "players"->"display_name,batting_style,bowling_style,playing_role"
                 "teams"->"name,description"
@@ -60,6 +66,51 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             if(actual.any{(key,value)->prior[key]?.asText()!=value.toString()})conflict()
         }
         val result=when(c.kind){
+            "selection"->{
+                val squad=id?:invalid()
+                val team=c.team?:invalid()
+                val before=c.before?.takeIf{it.isArray}?.map{it.asText()}?:invalid()
+                if(matches.squadPlayers(org,team,squad,p).map{it["id"].toString()}.sorted()!=before.sorted())conflict()
+                matches.replaceSquad(org,team,squad,p,decode(c.body,SquadPlayers::class.java))
+                Created(squad)
+            }
+            "photo"->{
+                val resource=id?:invalid()
+                val type=try{PhotoResource.valueOf(c.body.path("type").asText())}catch(_:IllegalArgumentException){invalid()}
+                if(!rate.allow(p.userId.toString(),"photo-upload",10))throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
+                media.optional(org,resource,type,p)
+                val stamp=db.queryForList("SELECT updated_at FROM resource_photos WHERE organization_id=? AND "+type.column+"=? FOR UPDATE",org,resource).singleOrNull()?.get("updated_at")
+                if(c.before?.get("version")!=json.valueToTree<JsonNode>(stamp))conflict()
+                if(c.body.path("delete").asBoolean(false))media.remove(org,resource,type,p)
+                else {
+                    val raw=c.body.path("image").asText()
+                    if(raw.length !in 1..1200000)invalid()
+                    val image=try{ImageNormalizer.normalize(java.util.Base64.getDecoder().decode(raw))}catch(_:Exception){invalid()}
+                    media.put(org,resource,type,p,image)
+                }
+                Created(resource)
+            }
+            "review","schedule","generate","advance","finish"->{
+                val tournament=id?:invalid()
+                when(c.kind){
+                    "review"->tournaments.review(org,tournament,c.team?:invalid(),p,decode(c.body,com.gullycricket.tournament.EntryReview::class.java))
+                    "schedule"->{
+                        val fixture=c.team?:invalid()
+                        val row=db.queryForList("SELECT current_match_id FROM tournament_fixtures WHERE organization_id=? AND tournament_id=? AND id=?",org,tournament,fixture).singleOrNull()?:conflict()
+                        if(c.before?.get("attempt")?.asText()!=row["current_match_id"].toString())conflict()
+                        tournaments.schedule(org,tournament,fixture,p,decode(c.body,com.gullycricket.tournament.FixtureSchedule::class.java))
+                    }
+                    else->{
+                        if(tournaments.detail(org,tournament,p)["progressVersion"]!=c.before?.get("version")?.asText())conflict()
+                        when(c.kind){
+                            "generate"->tournaments.generate(org,tournament,p)
+                            "advance"->tournaments.advance(org,tournament,p)
+                            else->tournaments.finishLeague(org,tournament,p)
+                        }
+                    }
+                }
+                Created(tournament)
+            }
             "jersey","endRoster"->{
                 val membership=id?:invalid()
                 val team=c.team?:invalid()
