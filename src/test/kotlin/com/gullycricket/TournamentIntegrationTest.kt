@@ -177,6 +177,8 @@ class TournamentIntegrationTest {
         val batter=statistics.player(org,away.players[0],owner,null,t)
         assertEquals(2L,batter.runs);assertEquals(1L,batter.matches);assertNull(batter.battingAverage)
         assertEquals(1L,batter.runsRank)
+        assertEquals(1L,statistics.player(org,away.players[0],owner,"SHORT_PITCH",t).runsRank)
+        assertNull(statistics.player(org,away.players[0],owner,"T20",t).runsRank)
         assertNotNull(batter.playingRole)
         assertEquals(away.players[0],statistics.leaders(org,owner,StatMetric.RUNS,null,t,20,0).first().playerId)
         assertEquals(1L,statistics.team(org,away.id,owner,null,t).won)

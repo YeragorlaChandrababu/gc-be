@@ -28,7 +28,7 @@ class StatisticsService(private val db:JdbcTemplate) {
         if(db.query("SELECT user_id FROM organization_memberships WHERE organization_id=? AND user_id=?",{rs,_->rs.getObject(1)},org,p.userId).isEmpty())missing()
     }
     private fun scope(org:UUID,tournament:UUID?,format:String?,limit:Int,offset:Int) {
-        if(limit !in 1..100 || offset !in 0..100000 || (format!=null && format !in setOf("T5","T10","T20","ODI","CUSTOM")))bad()
+        if(limit !in 1..100 || offset !in 0..100000 || (format!=null && format !in setOf("T5","T10","T20","ODI","CUSTOM","SHORT_PITCH")))bad()
         if(tournament!=null && db.query("SELECT id FROM tournaments WHERE organization_id=? AND id=?",{rs,_->rs.getObject(1)},org,tournament).isEmpty())missing()
     }
     private fun ratio(n:Long,d:Long,m:Int=1):BigDecimal? =
