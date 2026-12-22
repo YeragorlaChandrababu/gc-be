@@ -1,0 +1,287 @@
+#!/bin/bash
+# Installed root-owned on the existing Gully Cricket home-server.
+set -Eeuo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
+export HOME=/root
+
+workdir=/opt/apps/gc-be
+state=/etc/gc-deploy
+registry=ghcr.io/yeragorlachandrababu/gc-be
+migration_dir=src/main/resources/db/migration
+g=(runuser -u cy -- git -C "$workdir")
+
+log() { printf '%s\n' "$*"; }
+fail() { log "ERROR: $*" >&2; exit 1; }
+valid_sha() { [[ "$1" =~ ^[a-f0-9]{40}$ ]]; }
+valid_digest() {
+    local suffix
+    [[ "$1" == "$registry@sha256:"* ]] || return 1
+    suffix=${1#"$registry@sha256:"}
+    [[ "$suffix" =~ ^[a-f0-9]{64}$ ]]
+}
+atomic_write() {
+    local tmp
+    tmp=$(mktemp "$state/.write.XXXXXXXX")
+    printf '%s\n' "$2" >"$tmp"
+    mv -f -- "$tmp" "$state/$1"
+}
+record() {
+    local message
+    message="$(date -u +%FT%TZ) $*"
+    log "$message"
+    if [[ -f "$state/last-status" && "$(cut -d' ' -f2- "$state/last-status")" == "$*" ]]; then return; fi
+    atomic_write last-status "$message"
+    printf '%s\n' "$message" >>"$state/history.log"
+}
+routine_path() {
+    case "$1" in
+        src/main/kotlin/*.kt|src/test/*.kt|*.md) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+approval_matches() {
+    [[ "$1" == approve ]] && valid_sha "$2" && [[ "$2" == "$3" ]]
+}
+# Only integer-versioned Flyway migrations are supported by this deployment policy.
+migration_versions() {
+    local paths path version
+    paths=$( "${g[@]}" ls-tree -r --name-only "$1" -- "$migration_dir/" ) || return 1
+    [[ -n "$paths" ]] || return 1
+    while IFS= read -r path; do
+        if [[ "$path" =~ ^"$migration_dir"/V([1-9][0-9]*)__[A-Za-z0-9_]+\.sql$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+        else
+            log "Unsupported migration filename: $path" >&2
+            return 1
+        fi
+    done <<<"$paths" | sort -n | awk 'NR>1 && $1<=previous {bad=1} {print; previous=$1} END {exit bad}'
+}
+# Hard stop for modified, removed, or newly inserted historical migrations.
+migration_history_safe() {
+    local old_versions=$1 new_versions=$2 old_version last_new last_old
+    [[ -n "$old_versions" && -n "$new_versions" ]] || return 1
+    last_old=${old_versions##*$'\n'}
+    last_new=${new_versions##*$'\n'}
+    [[ "$last_new" -ge "$last_old" ]] || return 1
+    # The beginning of the new manifest must exactly match the old one.
+    old_version=$(printf '%s\n' "$new_versions" | awk -v max="$last_old" '$1<=max')
+    [[ "$old_version" == "$old_versions" ]]
+}
+compose() {
+    docker compose --project-directory "$workdir" -p gc-be \
+        -f "$workdir/compose.yaml" -f "$state/compose.image.yaml" \
+        -f "$state/compose.mail.yaml" "$@" </dev/null
+}
+db_versions() {
+    # No stdin: psql must never consume an operator's surrounding shell script.
+    compose exec -T db psql -XAtq -U gullycricket -d gullycricket \
+        -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN success THEN version ELSE 'FAILED' END
+            FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success
+            ORDER BY installed_rank;"
+}
+schema_matches() {
+    local actual
+    actual=$(db_versions) || return 1
+    [[ "$actual" == "$1" ]]
+}
+health_once() {
+    curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health 2>/dev/null |
+        python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "UP")' 2>/dev/null
+}
+health() {
+    local i
+    for i in {1..60}; do
+        if health_once; then return 0; fi
+        sleep 2
+    done
+    return 1
+}
+ci_ok() {
+    curl -fsS --max-time 20 \
+        "https://api.github.com/repos/YeragorlaChandrababu/gc-be/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$1&status=success&per_page=1" |
+        python3 -c 'import json,sys
+sys.exit(not any(r["head_sha"] == sys.argv[1] and r["conclusion"] == "success" for r in json.load(sys.stdin)["workflow_runs"]))' "$1"
+}
+clean_checkout() {
+    local status branch revision
+    status=$("${g[@]}" status --porcelain --untracked-files=normal) || return 1
+    branch=$("${g[@]}" symbolic-ref --short HEAD) || return 1
+    revision=$("${g[@]}" rev-parse HEAD) || return 1
+    [[ -z "$status" && "$branch" == main && "$revision" == "$1" ]]
+}
+image_id() { docker image inspect --format '{{.Id}}' "$1"; }
+running_id() {
+    local container
+    container=$(compose ps -q api) || return 1
+    [[ -n "$container" && "$container" != *$'\n'* ]] || return 1
+    [[ "$(docker inspect --format '{{.State.Running}}' "$container")" == true ]] || return 1
+    docker inspect --format '{{.Image}}' "$container"
+}
+verify_runtime() {
+    local expected expected_id actual
+    expected=$1
+    expected_id=$(image_id "$expected") || return 1
+    actual=$(running_id) || return 1
+    [[ "$actual" == "$expected_id" ]] || { log "Running image does not match $expected"; return 1; }
+    health_once || { log "Health check failed"; return 1; }
+    schema_matches "$2" || { log "Flyway migration history differs from the expected release"; return 1; }
+}
+pull_candidate() {
+    local tag digests digest tag_id digest_id
+    tag="$registry:sha-$1"
+    docker pull "$tag" >&2 || return 1
+    tag_id=$(image_id "$tag") || return 1
+    [[ "$tag_id" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag") || return 1
+    while IFS= read -r digest; do
+        if valid_digest "$digest"; then
+            digest_id=$(image_id "$digest") || return 1
+            [[ "$digest_id" == "$tag_id" ]] || return 1
+            printf '%s\n' "$digest"
+            return 0
+        fi
+    done <<<"$digests"
+    return 1
+}
+finalize() {
+    local target=$1 candidate versions candidate_id tag_id container config_image
+    [[ -f "$state/deployment-blocked" && "$(cat "$state/deployment-blocked")" == "$target" ]] ||
+        fail "No interrupted deployment for that exact SHA."
+    clean_checkout "$target" || fail "Checkout does not match the interrupted release."
+    candidate=$(cat "$state/candidate-image")
+    valid_digest "$candidate" || fail "Invalid saved candidate digest."
+    versions=$(migration_versions "$target") || fail "Cannot determine the expected migration history."
+    candidate_id=$(image_id "$candidate") || fail "Saved release image is missing."
+    tag_id=$(image_id "$registry:sha-$target") || fail "Release tag is missing."
+    [[ "$candidate_id" == "$tag_id" ]] || fail "Saved digest does not match the release tag."
+    container=$(compose ps -q api)
+    config_image=$(docker inspect --format '{{.Config.Image}}' "$container")
+    [[ "$config_image" == "$candidate" ]] || fail "API was not started from the pinned candidate digest."
+    compose config --images | grep -Fx "$candidate" >/dev/null || fail "Compose does not retain the pinned candidate digest."
+    verify_runtime "$candidate" "$versions" || fail "Runtime verification failed; deployment remains blocked."
+    atomic_write deployed-revision "$target"
+    record "DEPLOYED $target image=$candidate schema=${versions##*$'\n'}"
+    rm -- "$state/deployment-blocked"
+}
+main() {
+    local mode=auto requested= old next changes path manual=0 old_schema next_schema
+    local historical candidate previous rollback prior_tag tmp
+    case "$#" in
+        0) ;;
+        1) [[ "$1" == --review ]] || fail "Usage: gc-auto-deploy [--review | --approve SHA | --finalize SHA]"; mode=review ;;
+        2) case "$1" in
+            --approve) mode=approve ;;
+            --finalize) mode=finalize ;;
+            *) fail "Unknown operation" ;;
+        esac
+        requested=$2
+        valid_sha "$requested" || fail "Supply the complete 40-character commit SHA."
+        ;;
+        *) fail "Invalid arguments" ;;
+    esac
+    [[ "$EUID" == 0 ]] || fail "Run with sudo."
+    cd "$workdir"
+    [[ -d "$state" && ! -L "$state" && "$(stat -c '%u' "$state")" == 0 ]] || fail "Invalid deployment state directory."
+    [[ "$(stat -c '%a' "$state")" == 700 ]] || fail "Deployment state directory must be root-owned mode 700."
+    exec </dev/null
+    exec 9>/run/lock/gc-auto-deploy.lock
+    if ! flock -n 9; then
+        log "Another deployment operation is active; retry later."
+        [[ "$mode" == auto ]] && return 0
+        return 1
+    fi
+    trap 'log "Deployment command failed (line $LINENO); inspect the journal and deployment state." >&2' ERR
+    if [[ "$mode" == finalize ]]; then
+        finalize "$requested"
+        return
+    fi
+    if [[ -e "$state/deployment-blocked" ]]; then
+        log "Deployment blocked pending manual review: $(cat "$state/deployment-blocked")"
+        [[ "$mode" == auto || "$mode" == review ]] && return 0
+        return 1
+    fi
+    old=$(cat "$state/deployed-revision")
+    valid_sha "$old" || fail "Invalid deployed revision."
+    clean_checkout "$old" || fail "Checkout is dirty or differs from deployed revision; review before proceeding."
+    "${g[@]}" fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+    next=$("${g[@]}" rev-parse origin/main)
+    valid_sha "$next" || fail "Invalid origin/main SHA."
+    if [[ "$mode" == approve ]]; then
+        approval_matches "$mode" "$requested" "$next" || fail "Approval does not match current origin/main. Review again."
+    fi
+    "${g[@]}" merge-base --is-ancestor "$old" "$next" || fail "Remote history diverged; no deployment."
+    old_schema=$(migration_versions "$old") || fail "Cannot determine deployed release migrations."
+    next_schema=$(migration_versions "$next") || fail "Cannot determine target release migrations."
+    prior_tag="$registry:sha-$old"
+    if [[ "$old" == "$next" ]]; then
+        verify_runtime "$prior_tag" "$old_schema" || fail "Recorded release does not match runtime."
+        log "Already running the latest revision; image, health and schema verified: $old"
+        return
+    fi
+    historical=$("${g[@]}" diff --no-renames --diff-filter=DMRTUXB --name-only "$old" "$next" -- "$migration_dir/")
+    [[ -z "$historical" ]] && migration_history_safe "$old_schema" "$next_schema" ||
+        fail "Existing Flyway migrations changed or an older version was inserted. Manual database repair/review required."
+    changes=$("${g[@]}" diff --no-renames --name-only "$old" "$next")
+    log "Deployed: $old"
+    log "Candidate: $next"
+    log "Expected Flyway version: ${old_schema##*$'\n'} -> ${next_schema##*$'\n'}"
+    while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        if ! routine_path "$path"; then
+            log "Manual review required: $path"
+            manual=1
+        elif [[ "$mode" == review ]]; then
+            log "Routine: $path"
+        fi
+    done <<<"$changes"
+    if [[ "$mode" == review ]]; then
+        if ci_ok "$next"; then log "Exact CI release verified."; else log "Successful CI not confirmed."; fi
+        if [[ "$manual" == 1 ]]; then log "After reviewing the diff: sudo gc-deploy-approve $next"; fi
+        return
+    fi
+    if [[ "$manual" == 1 && "$mode" != approve ]]; then
+        record "REVIEW_REQUIRED $old -> $next"
+        return
+    fi
+    if ! ci_ok "$next"; then
+        record "CI_DEFERRED $next"
+        [[ "$mode" == auto ]] && return 0
+        return 1
+    fi
+    if [[ "$mode" == approve ]]; then record "APPROVED_EXACT_RELEASE $old -> $next"; fi
+    verify_runtime "$prior_tag" "$old_schema" || fail "Current deployment failed its image/health/schema checks."
+    candidate=$(pull_candidate "$next") || fail "Could not resolve the verified release image digest."
+    log "Pinned candidate: $candidate"
+    systemctl start gc-backup.service
+    systemctl start gc-restore-check.service
+    verify_runtime "$prior_tag" "$old_schema" || fail "Current runtime changed while verifying backup."
+    clean_checkout "$old" || fail "Checkout changed during preflight."
+    previous=$(running_id)
+    rollback="gc-be:rollback-$(date -u +%Y%m%dT%H%M%SZ)-${old:0:12}"
+    docker tag "$previous" "$rollback"
+    cp -- "$state/compose.image.yaml" "$state/previous-compose.yaml"
+    atomic_write rollback-image "$rollback"
+    atomic_write candidate-image "$candidate"
+    atomic_write previous-revision "$old"
+    atomic_write deployment-blocked "$next"
+    record "DEPLOYING $old -> $next rollback=$rollback"
+    # Everything after the marker is fail-closed. Do not reset Git or restore the
+    # database automatically; even unchanged Flyway versions do not prove data compatibility.
+    "${g[@]}" merge --ff-only "$next"
+    clean_checkout "$next" || fail "Fast-forward did not result in the exact clean candidate checkout."
+    tmp=$(mktemp "$state/.compose.XXXXXXXX")
+    printf 'services:\n  api:\n    image: %s\n    pull_policy: never\n' "$candidate" >"$tmp"
+    mv -f -- "$tmp" "$state/compose.image.yaml"
+    compose config --quiet
+    if compose up -d --no-deps --no-build --pull never api && health && verify_runtime "$candidate" "$next_schema"; then
+        finalize "$next"
+    else
+        record "BLOCKED $next rollback=$rollback"
+        fail "Deployment failed verification. Keep the block in place; inspect schema, image and backup before any rollback."
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

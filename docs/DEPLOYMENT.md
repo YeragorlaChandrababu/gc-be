@@ -22,3 +22,61 @@ To switch an existing host from local builds to registry images, retain a local 
 An unattended deployer should confirm successful CI for the exact target commit, refuse unexpected history rewrites, hold migration, configuration, and infrastructure changes for manual review, and stop on failed backup or restore verification. If the new API does not become healthy, retain diagnostics, restore the previous application image where schema compatibility has been established, and suspend further automated deployments until reviewed. Reverting an image does not undo database migrations or application-level writes. Never automatically overwrite the active database with a backup.
 
 Host-specific timers, monitoring URLs, registry credentials, and deployment state are managed separately from the repository. Include non-secret deployment scripts and state in protected configuration backups; keep registry and monitoring credentials in a separate secure recovery location.
+
+
+## Existing home-server: verified automatic deployment
+
+The installation at `/opt/apps/gc-be` uses local root-owned copies of `deploy/gc-auto-deploy` and `deploy/gc-deploy-approve`. Keep the existing systemd service/timer, database and mail overrides. These helpers are intentionally not self-updating: review and install a pinned repository revision before switching the host's executable. The state directory `/etc/gc-deploy` must be root-owned mode 700. Verify that the checkout is clean on main and matches `deployed-revision`; the local Compose project is gc-be and the release tag for the currently running image must still exist locally.
+
+### Install/update the helpers
+
+Run as the normal server operator (cy), using the full reviewed commit SHA as RELEASE. This downloads only the two scripts and their local test from the reviewed Git tree; it does not update the server checkout, replace the database, or change the timer.
+
+```bash
+cd /opt/apps/gc-be
+git fetch origin main
+RELEASE=REPLACE_WITH_FULL_REVIEWED_COMMIT_SHA
+stage=$(mktemp -d)
+(
+  set -e
+  trap 'rm -rf -- "$stage"' EXIT
+  for name in gc-auto-deploy gc-deploy-approve test-auto-deploy.sh; do
+    git show "$RELEASE:deploy/$name" > "$stage/$name"
+    bash -n "$stage/$name"
+  done
+  bash "$stage/test-auto-deploy.sh"
+  sudo flock /run/lock/gc-auto-deploy.lock bash -c '
+    set -e
+    chown root:root /etc/gc-deploy
+    chmod 700 /etc/gc-deploy
+    cp -a /usr/local/sbin/gc-auto-deploy "/usr/local/sbin/gc-auto-deploy.before-$(date -u +%Y%m%dT%H%M%SZ)"
+    install -o root -g root -m 0755 "$1/gc-auto-deploy" /usr/local/sbin/gc-auto-deploy
+    install -o root -g root -m 0755 "$1/gc-deploy-approve" /usr/local/sbin/gc-deploy-approve
+  ' bash "$stage"
+)
+sudo /usr/local/sbin/gc-auto-deploy --review
+```
+
+The review command lists the candidate, deployed revision, expected schema and sensitive paths. Review the full diff locally using `git diff <deployed-sha> <candidate-sha>`, especially CI workflows, Dockerfile, Compose, scripts and migration SQL. For a reviewed candidate, run:
+
+```bash
+sudo /usr/local/sbin/gc-deploy-approve <full-reviewed-candidate-sha>
+```
+
+This approval is usable only for the exact current origin/main SHA in that invocation. If CI is incomplete, the remote advances or backup/restore verification fails, review/retry the exact candidate. Kotlin code/test and Markdown-only updates can deploy automatically; other paths require review. Previously applied migration files cannot be changed or deleted, and older versions cannot be inserted even with approval. The helper accepts the integer-versioned Flyway SQL filenames used by this project. Compose/infrastructure changes are sensitive: the deployer recreates only the API, and any necessary database, volume, network or service changes require a separate operator plan.
+
+Before switching a release, the script checks the running image, health and full successful migration history, resolves the target registry digest, runs the existing encrypted backup and isolated restoration jobs, and preserves the previous image and override. It then writes a persistent block marker, fast-forwards the checkout to the exact candidate, recreates only the API and verifies the actual running image, health and complete expected Flyway migration history. Only then does it update the deployed SHA and clear the marker. No local Git reset, moving image tag, automatic database restoration, or automatic migration downgrade is used.
+
+### Monitoring and interruption recovery
+
+```bash
+sudo systemctl status gc-auto-deploy.timer --no-pager
+sudo journalctl -u gc-auto-deploy.service -n 40 --no-pager
+sudo cat /etc/gc-deploy/deployed-revision
+sudo cat /etc/gc-deploy/last-status
+sudo tail -n 20 /etc/gc-deploy/history.log
+```
+
+The journal records deferrals and failed checks; manually approved commands also write significant transitions to the root-only status/history files. Repeated identical deferrals do not append another history entry. A failed or interrupted switch leaves `deployment-blocked`, `previous-revision`, `previous-compose.yaml`, `rollback-image` and `candidate-image` for review. Do not remove the block to retry blindly. If the candidate is in fact running and healthy, and its checkout, pinned image and complete schema are correct, the operator can complete the interrupted transaction with `sudo /usr/local/sbin/gc-auto-deploy --finalize <blocked-full-sha>`. This does not recreate containers or rerun migrations.
+
+If the candidate is unhealthy, inspect the API logs and Flyway history first. The old image and previous override are retained, but rollback is deliberately not automatic: a healthy older image does not establish compatibility with new database migrations or writes. Plan the recovery with the verified backup, confirmed schema compatibility and preserved data, and reconcile the checkout, override and running image before updating deployment state. Never delete the PostgreSQL volume or automatically restore over the active database. After the new deployer is installed, future revisions of its own scripts also require explicit review and a separate root-owned installation.

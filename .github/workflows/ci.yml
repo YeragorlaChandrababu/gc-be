@@ -26,6 +26,12 @@ jobs:
           cp build/libs/app.jar verified-api.jar
           docker build --build-arg JAR_SOURCE=verified -t gc-be:ci .
           echo 'services: {api: {image: "gc-be:ci", pull_policy: never}}' > compose.ci.yaml
+      - name: Deployment policy tests
+        run: |
+          bash -n deploy/gc-auto-deploy
+          bash -n deploy/gc-deploy-approve
+          bash -n deploy/test-auto-deploy.sh
+          bash deploy/test-auto-deploy.sh
       - name: Backup script syntax
         run: bash -n scripts/backup.sh && bash -n scripts/verify-backup.sh && bash -n scripts/verify-latest-backup.sh
       - name: Backup and restore smoke test

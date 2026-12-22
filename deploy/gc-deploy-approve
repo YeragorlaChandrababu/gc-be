@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+[[ "$#" == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || {
+    echo "Usage: sudo gc-deploy-approve <reviewed-full-commit-sha>" >&2
+    exit 2
+}
+exec /usr/local/sbin/gc-auto-deploy --approve "$1"
