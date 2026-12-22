@@ -161,6 +161,13 @@ class MatchSetupIntegrationTest {
         receipt=scoring.record(org,id,alternate,RecordDelivery(UUID.randomUUID(),receipt.acceptedRevision,Delivery(h[0],runs=3)))
         assertEquals("AWAITING_RESULT_APPROVAL",receipt.scorecard.status)
         assertEquals(away,receipt.scorecard.result?.winnerTeamId)
+        val provisional=matches.matches(org,owner,100,0).first{it["id"]==id}
+        assertEquals("Away XI",provisional["winner"])
+        assertEquals("2/0 (1.0)",provisional["home_score"])
+        assertEquals("3/0 (0.1)",provisional["away_score"])
+        assertEquals("WICKETS",provisional["margin_unit"])
+        assertEquals(1,provisional["margin"])
+        assertTrue(db.queryForList("SELECT 1 FROM match_results WHERE match_id=?",id).isEmpty())
         denied(HttpStatus.FORBIDDEN){scoring.approve(org,id,scorer,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))}
         receipt=scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
         assertTrue(receipt.scorecard.finalized)
@@ -181,6 +188,9 @@ class MatchSetupIntegrationTest {
         assertEquals(away,report.result?.winnerTeamId)
         assertEquals("Away XI",matches.matches(org,owner,100,0).first{it["id"]==id}["winner"])
         assertEquals("Away XI",publicScores.list(100,0,"RESULTS").first{it.id==id}.result?.winner)
+        val listCard=publicScores.list(100,0,"RESULTS").first{it.id==id}
+        assertEquals("2/0 (1.0)",listCard.homeScore)
+        assertEquals("3/0 (0.1)",listCard.awayScore)
         val publicCard=publicScores.scorecard(id)
         assertEquals(publicCard.match.home,publicCard.match.tossWinner)
         assertEquals("BAT",publicCard.match.tossDecision)

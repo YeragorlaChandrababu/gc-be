@@ -132,7 +132,7 @@ class MatchService(private val db:JdbcTemplate) {
             (SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')'
              FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score
             FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
-            JOIN venues v ON v.id=m.venue_id LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
+            JOIN venues v ON v.id=m.venue_id LEFT JOIN match_list_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id
             WHERE m.organization_id=? ORDER BY m.scheduled_start DESC,m.id LIMIT ? OFFSET ?""",org,limit,offset)
     }
     private fun requireBowlingCapacity(format:String,size:Int) {
