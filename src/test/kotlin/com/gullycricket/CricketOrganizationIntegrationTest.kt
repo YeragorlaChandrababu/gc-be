@@ -334,6 +334,38 @@ class CricketOrganizationIntegrationTest {
         assertTrue(auth.sessions(member).isEmpty())
     }
 
+    @Test fun directorySyncHttpEditsAreReplayableAcrossBothRoutes(){
+        val owner=account()
+        val org=organization(owner)
+        val username=db.queryForObject("SELECT username FROM users WHERE id=?",String::class.java,owner.userId)!!
+        val bearer="Bearer "+requireNotNull(auth.login(username,"test-passphrase-12345",null)).accessToken
+        val base="/api/v1/organizations/$org"
+        val json=com.fasterxml.jackson.databind.ObjectMapper()
+        val ids=mapOf("players" to cricket.createPlayer(org,owner,PlayerInput("First")).id,
+            "teams" to cricket.createTeam(org,owner,TeamInput("Club")).id,
+            "venues" to cricket.createVenue(org,owner,VenueInput("Ground")).id)
+        for((kind,id) in ids){
+            val row=json.readTree(mvc.perform(get("$base/$kind").header("Authorization",bearer))
+                .andExpect(status().isOk).andReturn().response.contentAsString)[0]
+            val before=json.createObjectNode()
+            for(field in listOf("name","display_name","playing_role","batting_style","bowling_style","surface","address","description"))
+                if(row.has(field))before.put(field,row.get(field).asText())
+            val key=if(kind=="players")"displayName" else "name"
+            val edit=json.createObjectNode().put("kind",kind).put("target",id.toString())
+                .put("commandId",UUID.randomUUID().toString())
+            edit.set<com.fasterxml.jackson.databind.JsonNode>("before",before)
+            edit.putObject("body").put(key,"Updated")
+            fun send(route:String)=mvc.perform(post("$base/$route").header("Authorization",bearer)
+                .contentType("application/json").content(edit.toString()))
+            for(route in listOf("directory-edits","changes","directory-edits"))
+                send(route).andExpect(status().isOk).andExpect(jsonPath("$.id").value(id.toString()))
+            edit.put("commandId",UUID.randomUUID().toString())
+            send("directory-edits").andExpect(status().isConflict)
+            mvc.perform(get("$base/$kind").header("Authorization",bearer))
+                .andExpect(jsonPath("$[0]."+if(kind=="players")"display_name" else "name").value("Updated"))
+        }
+    }
+
     @Test fun directoryHttpContract(){
         val owner=account()
         val org=organization(owner)

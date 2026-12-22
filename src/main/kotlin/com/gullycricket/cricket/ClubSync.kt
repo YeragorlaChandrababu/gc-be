@@ -36,6 +36,14 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
         return item
     }
 
+    // Share the receipt and optimistic concurrency checks with the original sync route.
+    @Transactional
+    @PostMapping("/api/v1/organizations/{org}/directory-edits")
+    fun editDirectory(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestBody c:ClubChange):Created {
+        if(c.kind !in setOf("players","teams","venues") || c.target==null || c.before?.isObject!=true)invalid()
+        return applyChange(org,p,c)
+    }
+
     @Transactional
     @PostMapping("/api/v1/organizations/{org}/changes")
     fun applyChange(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestBody c:ClubChange):Created {
