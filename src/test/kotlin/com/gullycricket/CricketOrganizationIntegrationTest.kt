@@ -166,6 +166,24 @@ class CricketOrganizationIntegrationTest {
         mvc.perform(get("/api/v1/moderation")).andExpect(status().isUnauthorized)
     }
 
+    @Autowired lateinit var changes:ClubSync
+    @Test fun retryDirectoryWriteAndRejectStaleEdits(){
+        val p=account()
+        val org=organization(p)
+        val json=com.fasterxml.jackson.databind.ObjectMapper()
+        val command=ClubChange(UUID.randomUUID(),"teams",json.readTree("""{"name":"North"}"""))
+        val team=changes.applyChange(org,p,command)
+        assertEquals(team,changes.applyChange(org,p,command))
+        denied(HttpStatus.FORBIDDEN){changes.applyChange(org,account(),command)}
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,p,command.copy(kind="players"))}
+        val edit=ClubChange(UUID.randomUUID(),"teams",json.readTree("""{"name":"East"}"""),team.id,
+            before=json.readTree("""{"name":"North","description":""}"""))
+        changes.applyChange(org,p,edit)
+        assertEquals(team,changes.applyChange(org,p,edit))
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,p,edit.copy(commandId=UUID.randomUUID()))}
+        assertEquals("East",cricket.teams(org,p,50,0).single()["name"])
+    }
+
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")

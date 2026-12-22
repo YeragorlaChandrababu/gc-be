@@ -80,3 +80,10 @@ See [operator procedures](docs/ACCOUNT_LIFECYCLE.md).
 - [x] Optional bowler caps and retirement thresholds for T5, T10, Custom and Short pitch matches and tournament fixtures.
 - [x] Retirement on threshold crossing with a new batter in the same event. Winning, final and wicket balls take priority. No forced retirement without an unused batter. Returning batters retain figures.
 - [ ] Pilot offline replay across two devices. Upgrade scorers before enabling retirement on new fixtures.
+
+## Batch 26 · Club synchronization and public scorecards
+
+- [x] Ordered client change receipts with access checks and original-value comparisons for directory edits.
+- [x] Registration records community acceptance. Profile returns accepted version and change endpoint availability.
+- [x] Public full scorecards offer anonymized breakdowns, C/VC roles, over tokens, partnerships and wickets.
+- [ ] Keep scoring authorization, approvals, roster removals and security changes online. Test deployment against existing installations.

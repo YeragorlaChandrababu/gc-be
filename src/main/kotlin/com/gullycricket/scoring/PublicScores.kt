@@ -20,9 +20,9 @@ data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val 
     val batting:Map<String,Batting>,val bowling:Map<String,Bowling>,
     val striker:String?,val nonStriker:String?,val currentBowler:String?,val previousBowler:String?)
 data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val marginUnit:String?)
-data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?)
+data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?,val breakdown:List<Map<String,Any>> = emptyList())
 @Service
-class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper) {
+class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,private val scoring:ScoringService) {
     private val projection="SELECT m.id,h.name AS home,a.name AS away,v.name AS venue,m.format,m.six_out,m.wide_run,m.no_ball_run,m.free_hit_enabled,m.last_batter,m.consecutive_overs,m.one_tip,m.max_bowler_overs,m.retire_at,m.overs,m.scheduled_start,m.status,m.revision,CASE WHEN m.toss_winner_id=m.home_team_id THEN h.name WHEN m.toss_winner_id=m.away_team_id THEN a.name END AS toss_winner,m.toss_decision,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score,r.outcome,w.name AS winner,r.margin,r.margin_unit FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id LEFT JOIN match_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id"
     private fun row(rs:java.sql.ResultSet)=PublicMatch(rs.getObject("id",UUID::class.java),rs.getString("home"),
         rs.getString("away"),rs.getString("venue"),rs.getString("format"),rs.getInt("overs"),rs.getTimestamp("scheduled_start").toInstant(),rs.getString("status"),rs.getLong("revision"),rs.getString("home_score"),rs.getString("away_score"),
@@ -41,19 +41,39 @@ class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper) {
         return db.query(projection+" WHERE m.visibility='PUBLIC'"+filter+" ORDER BY m.scheduled_start DESC,m.id LIMIT ? OFFSET ?",{rs,_->row(rs)},limit,offset)
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    fun scorecard(id:UUID):PublicScorecard {
+    fun scorecard(id:UUID,full:Boolean=false):PublicScorecard {
         val m=db.query(projection+" WHERE m.visibility='PUBLIC' AND m.id=?",{rs,_->row(rs)},id).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        val labels=mutableMapOf<Int,Map<UUID,String>>()
+        val roles=if(!full)emptyMap() else db.query("SELECT player_id,captain,vice_captain FROM match_lineups WHERE match_id=? AND (captain OR vice_captain)",
+            {rs,_->rs.getObject(1,UUID::class.java) to if(rs.getBoolean(2))" (C)" else " (VC)"},id).toMap()
         val innings=db.query("SELECT i.state::text,t.name FROM match_innings i JOIN teams t ON t.id=CAST(i.state->>'battingTeam' AS uuid) WHERE i.match_id=? ORDER BY i.number",
             {rs,_->val s=json.readValue(rs.getString(1),InningsState::class.java)
                 // Per-innings labels only. Never serialize internal player identifiers or rosters.
-                val bat=s.battingPlayers.mapIndexed{i,key->key to "Batter ${i+1}"}.toMap()
-                val bowl=s.bowlingPlayers.mapIndexed{i,key->key to "Bowler ${i+1}"}.toMap()
+                val bat=s.battingPlayers.mapIndexed{i,key->key to ("Batter ${i+1}"+roles[key].orEmpty())}.toMap()
+                val bowl=s.bowlingPlayers.mapIndexed{i,key->key to ("Bowler ${i+1}"+roles[key].orEmpty())}.toMap()
+                labels[s.number]=bat+bowl
                 PublicInnings(s.number,rs.getString(2),s.runs,s.wickets,s.legalBalls,s.target,s.complete,s.wides,s.noBalls,s.byes,s.legByes,s.batting.values.sumOf{it.fours},s.batting.values.sumOf{it.sixes},
                     s.batting.mapKeys{bat.getValue(it.key)},s.bowling.mapKeys{bowl.getValue(it.key)},
                     bat[s.striker],bat[s.nonStriker],s.currentBowler?.let{bowl[it]},s.previousBowler?.let{bowl[it]})},id)
-        val result=m.result
-        return PublicScorecard(m,innings,result)
+        // Explicit allow-list. Never return internal event, team, session or player IDs.
+        val report=if(full && innings.isNotEmpty())scoring.publicBreakdown(id) else null
+        val sections=report?.innings.orEmpty().map{line->
+            val names=labels[line.number].orEmpty()
+            mapOf<String,Any>("number" to line.number,
+                "overs" to line.overs.map{over->mapOf("number" to over.number,"balls" to over.balls,
+                    "bowler" to names[over.bowlerId],"runs" to over.runs,"wickets" to over.wickets,
+                    "total" to "${over.cumulativeRuns}/${over.cumulativeWickets}")},
+                "wickets" to line.fallOfWickets.map{w->mapOf("name" to names[w.batterId],"how" to w.dismissal.name,
+                    "score" to "${w.score}/${w.number}","balls" to w.legalBalls)},
+                "partnerships" to line.partnerships.map{p->mapOf("first" to names[p.batterOne],"second" to names[p.batterTwo],
+                    "runs" to p.runs,"balls" to p.legalBalls)})
+        }
+        val result=m.result?:report?.result?.let{r->
+            val index=report.scorecard?.innings?.indexOfFirst{it.battingTeam==r.winnerTeamId}?:-1
+            PublicResult(r.outcome,innings.getOrNull(index)?.battingTeam,r.margin,r.marginUnit)
+        }
+        return PublicScorecard(m.copy(result=result),innings,result,sections)
     }
 }
 @RestController
@@ -63,5 +83,5 @@ class PublicScoreController(private val scores:PublicScores) {
     fun list(@RequestParam(defaultValue="50") limit:Int,@RequestParam(defaultValue="0") offset:Int,
         @RequestParam(required=false) status:String?)=scores.list(limit,offset,status)
     @GetMapping("/{id}/scorecard")
-    fun scorecard(@PathVariable id:UUID)=scores.scorecard(id)
+    fun scorecard(@PathVariable id:UUID,@RequestParam(defaultValue="false") full:Boolean)=scores.scorecard(id,full)
 }

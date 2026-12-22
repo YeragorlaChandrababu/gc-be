@@ -15,7 +15,7 @@ data class Registration(
     @field:Pattern(regexp="[A-Za-z0-9_]{3,64}") val username: String,
     @field:Email @field:NotBlank @field:Size(max=254) val email: String,
     @field:NotBlank @field:Size(max=120) val displayName: String,
-    @field:Size(min=12,max=128) val password: String
+    @field:Size(min=12,max=128) val password: String, val termsRevision:Int=0
 )
 data class Login(@field:NotBlank @field:Size(max=254) val identifier: String,
     @field:Size(min=1,max=128) val password: String, @field:Size(max=120) val deviceLabel: String? = null)
@@ -35,7 +35,7 @@ class AuthController(private val auth: AuthService, private val rate: AuthRateLi
     @PostMapping("/auth/register")
     fun register(@Valid @RequestBody body: Registration, request: HttpServletRequest): ResponseEntity<Any> {
         if (limited(request,"register",5)) return error(429,"RATE_LIMITED")
-        auth.register(body.username,body.email,body.displayName,body.password)
+        auth.register(body.username,body.email,body.displayName,body.password,body.termsRevision)
         return accepted()
     }
     @PostMapping("/auth/login")

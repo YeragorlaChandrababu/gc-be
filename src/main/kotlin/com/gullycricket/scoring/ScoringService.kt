@@ -59,6 +59,16 @@ class ScoringService(private val db:JdbcTemplate,private val json:ObjectMapper) 
         role(org,p)
         val m=match(org,id)
         if(recentLimit !in 1..100)fail(HttpStatus.BAD_REQUEST,"INVALID_REPORT_LIMIT")
+        return buildReport(id,m,recentLimit)
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun publicBreakdown(id:UUID):MatchReport {
+        val row=db.queryForList("SELECT * FROM matches WHERE id=? AND visibility='PUBLIC'",id).singleOrNull()?:missing()
+        return buildReport(id,row,50)
+    }
+
+    private fun buildReport(id:UUID,m:Map<String,Any>,recentLimit:Int):MatchReport{
         val builders=linkedMapOf<Int,InningsReportBuilder>()
         var count=0
         // Exclude the compensating UNDO records AND their reversed delivery targets.

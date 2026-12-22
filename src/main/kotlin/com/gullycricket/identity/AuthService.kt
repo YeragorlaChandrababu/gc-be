@@ -16,7 +16,7 @@ class AuthService(private val db: JdbcTemplate, private val passwords: PasswordE
     private data class AccountToken(val id: UUID, val userId: UUID)
 
     @Transactional
-    fun register(username: String, email: String, displayName: String, password: String) {
+    fun register(username: String, email: String, displayName: String, password: String, termsRevision:Int=0) {
         val id = UUID.randomUUID()
         val hash = passwords.encode(password)
         val count = db.update(
@@ -25,6 +25,7 @@ class AuthService(private val db: JdbcTemplate, private val passwords: PasswordE
         )
         if (count == 0) return
         db.update("INSERT INTO credentials(user_id, password_hash) VALUES (?, ?)", id, hash)
+        if(termsRevision==1)db.update("INSERT INTO community_acceptances(user_id,revision) VALUES (?,1)",id)
         enqueue(id, "EMAIL_VERIFICATION")
         audit(id, "ACCOUNT_REGISTERED", id)
     }
