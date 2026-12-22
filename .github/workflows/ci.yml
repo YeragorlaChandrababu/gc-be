@@ -21,16 +21,21 @@ jobs:
         with:
           gradle-version: '8.12.1'
       - run: gradle --no-daemon clean check bootJar
-      - run: docker build -t gc-be:ci .
+      - name: Package the tested JAR
+        run: |
+          cp build/libs/app.jar verified-api.jar
+          docker build --build-arg JAR_SOURCE=verified -t gc-be:ci .
+          echo 'services: {api: {image: "gc-be:ci", pull_policy: never}}' > compose.ci.yaml
       - name: Backup script syntax
         run: bash -n scripts/backup.sh && bash -n scripts/verify-backup.sh && bash -n scripts/verify-latest-backup.sh
       - name: Backup and restore smoke test
         env:
+          COMPOSE_FILE: compose.yaml:compose.ci.yaml
           DB_PASSWORD: ci-disposable-database-only
         run: |
           set -euo pipefail
           trap 'docker compose down -v' EXIT
-          docker compose up -d --build
+          docker compose up -d --no-build
           ready=0
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:8080/actuator/health; then ready=1; break; fi
