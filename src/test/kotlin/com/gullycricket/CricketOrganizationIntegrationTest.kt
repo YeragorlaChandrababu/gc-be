@@ -269,8 +269,17 @@ class CricketOrganizationIntegrationTest {
         val membership=cricket.addRoster(org,team,owner,RosterInput(player,8)).id
         denied(HttpStatus.CONFLICT){ cricket.addRoster(org,team,owner,RosterInput(player,9)) }
         denied(HttpStatus.CONFLICT){ cricket.addRoster(org,team,owner,RosterInput(teammate,8)) }
-        cricket.removeRoster(org,team,membership,owner)
+        val json=com.fasterxml.jackson.databind.ObjectMapper()
+        val prior=json.readTree("""{"player_id":"$player","jersey_number":8}""")
+        val edit=ClubChange(UUID.randomUUID(),"jersey",json.readTree("""{"playerId":"$player","jerseyNumber":null}"""),membership,team,prior)
+        val removal=ClubChange(UUID.randomUUID(),"endRoster",json.createObjectNode(),membership,team,prior)
+        repeat(2){assertEquals(membership,changes.applyChange(org,owner,edit).id)}
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,removal)}
+        val current=removal.copy(before=json.readTree("""{"player_id":"$player","jersey_number":null}"""))
+        changes.applyChange(org,owner,current)
         cricket.addRoster(org,team,owner,RosterInput(player,8))
+        assertEquals(membership,changes.applyChange(org,owner,current).id)
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,current.copy(commandId=UUID.randomUUID()))}
         assertEquals(2,cricket.roster(org,team,owner,50,0).size)
         assertEquals(1L,db.queryForObject("SELECT count(*) FROM team_memberships WHERE team_id=? AND left_at IS NULL",Long::class.java,team))
         val venue=cricket.createVenue(org,owner,VenueInput("Club ground","",Surface.TURF)).id

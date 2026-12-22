@@ -47,7 +47,8 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             return Created(it["result_id"] as UUID)
         }
         val id=c.target
-        if(id!=null && !scoped){
+        val rosterEdit=c.kind=="jersey" || c.kind=="endRoster"
+        if(id!=null && !scoped && !rosterEdit){
             val fields=when(c.kind){
                 "players"->"display_name,batting_style,bowling_style,playing_role"
                 "teams"->"name,description"
@@ -59,6 +60,17 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             if(actual.any{(key,value)->prior[key]?.asText()!=value.toString()})conflict()
         }
         val result=when(c.kind){
+            "jersey","endRoster"->{
+                val membership=id?:invalid()
+                val team=c.team?:invalid()
+                val prior=c.before?:invalid()
+                val row=db.queryForList("SELECT player_id,jersey_number FROM team_memberships WHERE organization_id=? AND team_id=? AND id=? AND left_at IS NULL FOR UPDATE",org,team,membership).singleOrNull()?:conflict()
+                if(prior["player_id"]?.asText()!=row["player_id"].toString() ||
+                    prior["jersey_number"]?.asText()!=row["jersey_number"].toString())conflict()
+                if(c.kind=="endRoster")cricket.removeRoster(org,team,membership,p)
+                else cricket.jersey(org,team,membership,p,decode(c.body,RosterInput::class.java))
+                Created(membership)
+            }
             "claim"->cricket.claim(org,id?:invalid(),p)
             "withdraw"->{
                 val request=id?:invalid()
