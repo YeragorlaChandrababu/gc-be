@@ -13,6 +13,8 @@ import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 enum class PhotoResource(val table:String,val column:String) { PLAYER("players","player_id"),TEAM("teams","team_id"),VENUE("venues","venue_id") }
+data class PortraitChange(val account:UUID,val commandId:UUID,val expectedRevision:Long,val remove:Boolean,val image:String?=null)
+data class PortraitReceipt(val id:UUID,val revision:Long)
 data class PhotoInfo(val width:Int,val height:Int)
 @Service
 class MediaService(private val db:JdbcTemplate) {
@@ -51,11 +53,40 @@ class MediaService(private val db:JdbcTemplate) {
     fun remove(org:UUID,id:UUID,type:PhotoResource,p:SessionPrincipal) {
         authorize(org,id,type,p,true);delete(type.column,id,p)
     }
+    private fun bump(p:SessionPrincipal,command:UUID?=null,fingerprint:ByteArray?=null){
+        if(db.update("UPDATE users SET portrait_revision=portrait_revision+1,portrait_command=?,portrait_fingerprint=? WHERE id=? AND status='ACTIVE'",command,fingerprint,p.userId)!=1)missing()
+    }
     @Transactional
-    fun putOwn(p:SessionPrincipal,photo:NormalizedPhoto)=save(null,p.userId,"user_id",p,photo)
+    fun changeOwn(p:SessionPrincipal,b:PortraitChange):PortraitReceipt {
+        if(p.userId!=b.account)throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        fun conflict():Nothing=throw ResponseStatusException(HttpStatus.CONFLICT,"PORTRAIT_CHANGED")
+        fun invalid():Nothing=throw ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_IMAGE")
+        if(b.remove!=(b.image==null) || (b.image?.length?:0)>1000000)invalid()
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("${b.expectedRevision}:${b.remove}:${b.image.orEmpty()}").toByteArray())
+        val row=db.queryForList("SELECT portrait_revision,portrait_command,portrait_fingerprint FROM users WHERE id=? AND status='ACTIVE' FOR UPDATE",p.userId).singleOrNull()?:missing()
+        val revision=(row["portrait_revision"] as Number).toLong()
+        if(row["portrait_command"]==b.commandId){
+            if(!digest.contentEquals(row["portrait_fingerprint"] as ByteArray))conflict()
+            return PortraitReceipt(p.userId,revision)
+        }
+        if(revision!=b.expectedRevision)conflict()
+        if(b.remove)delete("user_id",p.userId,p)
+        else {
+            val photo=try{ImageNormalizer.normalize(java.util.Base64.getDecoder().decode(b.image!!))}catch(_:Exception){invalid()}
+            save(null,p.userId,"user_id",p,photo)
+        }
+        bump(p,b.commandId,digest)
+        return PortraitReceipt(p.userId,revision+1)
+    }
+    @Transactional
+    fun putOwn(p:SessionPrincipal,photo:NormalizedPhoto):PhotoInfo {
+        bump(p)
+        return save(null,p.userId,"user_id",p,photo)
+    }
     fun getOwn(p:SessionPrincipal)=read("user_id",p.userId)
     @Transactional
-    fun removeOwn(p:SessionPrincipal)=delete("user_id",p.userId,p)
+    fun removeOwn(p:SessionPrincipal){bump(p);delete("user_id",p.userId,p)}
     private fun read(column:String,id:UUID):ByteArray=db.query("SELECT image FROM resource_photos WHERE $column=?",{rs,_->rs.getBytes(1)},id).firstOrNull()?:missing()
     private fun delete(column:String,id:UUID,p:SessionPrincipal) {
         if(db.update("DELETE FROM resource_photos WHERE $column=?",id)>0)audit(p,id,"PHOTO_REMOVED")
@@ -64,6 +95,11 @@ class MediaService(private val db:JdbcTemplate) {
 @RestController
 @RequestMapping("/api/v1")
 class MediaController(private val media:MediaService,private val rate:AuthRateLimiter) {
+    @PostMapping("/users/me/photo/changes")
+    fun changeOwn(@AuthenticationPrincipal p:SessionPrincipal,@RequestBody b:PortraitChange):PortraitReceipt {
+        if(!rate.allow(p.userId.toString(),"photo-upload",10))throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
+        return media.changeOwn(p,b)
+    }
     private fun normalize(file:MultipartFile,p:SessionPrincipal):NormalizedPhoto {
         if(!rate.allow(p.userId.toString(),"photo-upload",10))throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)
         if(file.size !in 1L..ImageNormalizer.MAX_UPLOAD.toLong())throw ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE)

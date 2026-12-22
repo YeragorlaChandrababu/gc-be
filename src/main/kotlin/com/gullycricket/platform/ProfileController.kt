@@ -22,12 +22,12 @@ data class PasswordChange(@field:Size(min=1,max=128) val currentPassword:String,
  @field:Size(min=12,max=128) val newPassword:String)
 data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true,val venuePhotoApi:Boolean=true,
     @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    val portrait:ByteArray?=null,val termsRevision:Int=0,val clubChanges:Boolean=true,val clubChangeVersion:Int=4)
+    val portrait:ByteArray?=null,val termsRevision:Int=0,val clubChanges:Boolean=true,val clubChangeVersion:Int=5,val portraitRevision:Long=0)
 @Service
 class ProfileService(private val db:JdbcTemplate) {
     fun get(p:SessionPrincipal,includePhoto:Boolean=false):AccountProfile =
-        db.query("SELECT id,username,email,display_name,bio,preferred_theme,version,COALESCE((SELECT revision FROM community_acceptances WHERE user_id=users.id),0) terms_revision,EXISTS(SELECT 1 FROM resource_photos rp WHERE rp.user_id=users.id) AS has_photo,CASE WHEN ? THEN (SELECT image FROM resource_photos rp WHERE rp.user_id=users.id) END AS portrait FROM users WHERE id=? AND status='ACTIVE'",
-            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"),portrait=rs.getBytes("portrait"),termsRevision=rs.getInt("terms_revision"))},includePhoto,p.userId).firstOrNull()
+        db.query("SELECT id,username,email,display_name,bio,preferred_theme,version,portrait_revision,COALESCE((SELECT revision FROM community_acceptances WHERE user_id=users.id),0) terms_revision,EXISTS(SELECT 1 FROM resource_photos rp WHERE rp.user_id=users.id) AS has_photo,CASE WHEN ? THEN (SELECT image FROM resource_photos rp WHERE rp.user_id=users.id) END AS portrait FROM users WHERE id=? AND status='ACTIVE'",
+            {rs,_->AccountProfile(rs.getObject("id",UUID::class.java),rs.getString("username"),rs.getString("email"),rs.getString("display_name"),rs.getString("bio"),ThemePreference.valueOf(rs.getString("preferred_theme")),rs.getLong("version"),rs.getBoolean("has_photo"),portraitRevision=rs.getLong("portrait_revision"),portrait=rs.getBytes("portrait"),termsRevision=rs.getInt("terms_revision"))},includePhoto,p.userId).firstOrNull()
             ?:throw ResponseStatusException(HttpStatus.NOT_FOUND)
     @Transactional
     fun update(p:SessionPrincipal,b:ProfileUpdate):AccountProfile {

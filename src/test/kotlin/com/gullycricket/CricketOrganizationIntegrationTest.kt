@@ -300,6 +300,18 @@ class CricketOrganizationIntegrationTest {
         cricket.decideInvitation(invite,member,DecisionInput(true))
         val team=cricket.createTeam(org,owner,TeamInput("Photo team")).id
         val bytes=java.io.ByteArrayOutputStream().also{javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8,8,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",it)}.toByteArray()
+        val initial=profiles.get(owner).portraitRevision
+        val first=PortraitChange(owner.userId,UUID.randomUUID(),initial,false,java.util.Base64.getEncoder().encodeToString(bytes))
+        val second=PortraitChange(owner.userId,UUID.randomUUID(),initial,true)
+        denied(HttpStatus.FORBIDDEN){media.changeOwn(member,first)}
+        repeat(2){assertEquals(initial+1,media.changeOwn(owner,first).revision)}
+        denied(HttpStatus.CONFLICT){media.changeOwn(owner,second)}
+        denied(HttpStatus.CONFLICT){media.changeOwn(owner,second.copy(commandId=first.commandId))}
+        assertTrue(profiles.get(owner).hasPhoto)
+        val remove=second.copy(expectedRevision=initial+1)
+        repeat(2){assertEquals(initial+2,media.changeOwn(owner,remove).revision)}
+        denied(HttpStatus.CONFLICT){media.changeOwn(owner,first)}
+        assertFalse(profiles.get(owner).hasPhoto)
         val photo=ImageNormalizer.normalize(bytes)
         denied(HttpStatus.FORBIDDEN){media.put(org,team,PhotoResource.TEAM,member,photo)}
         val mapper=com.fasterxml.jackson.databind.ObjectMapper()
