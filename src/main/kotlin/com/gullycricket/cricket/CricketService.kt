@@ -195,7 +195,7 @@ class CricketService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true)
     fun venues(org:UUID,p:SessionPrincipal,limit:Int,offset:Int):List<Map<String,Any>> {
         page(limit,offset); requireMember(org,p)
-        return db.queryForList("SELECT id,name,address,surface,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.venue_id=venues.id) AS photo_version,(SELECT count(*) FROM matches m WHERE m.venue_id=venues.id) AS match_count,(SELECT min(m.scheduled_start) FROM matches m WHERE m.venue_id=venues.id AND m.scheduled_start>=now() AND m.status IN ('SCHEDULED','READY')) AS next_match FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
+        return db.queryForList("SELECT id,name,address,surface,created_at,(SELECT updated_at FROM resource_photos ph WHERE ph.venue_id=venues.id) AS photo_version,(SELECT count(*) FROM matches m WHERE m.venue_id=venues.id) AS match_count,(SELECT count(*) FROM matches m WHERE m.venue_id=venues.id AND m.status IN ('COMPLETED','CORRECTED_FINALIZED')) AS completed_count,(SELECT max(m.scheduled_start) FROM matches m WHERE m.venue_id=venues.id AND m.status IN ('COMPLETED','CORRECTED_FINALIZED')) AS last_match,(SELECT min(m.scheduled_start) FROM matches m WHERE m.venue_id=venues.id AND m.scheduled_start>=now() AND m.status IN ('SCHEDULED','READY')) AS next_match FROM venues WHERE organization_id=? ORDER BY created_at,id LIMIT ? OFFSET ?",org,limit,offset)
     }
 
     @Transactional

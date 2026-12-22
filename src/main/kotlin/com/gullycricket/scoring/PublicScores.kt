@@ -62,6 +62,10 @@ class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,pri
             val names=labels[line.number].orEmpty()
             mapOf<String,Any>("number" to line.number,
                 "overs" to line.overs.map{over->mapOf("number" to over.number,"balls" to over.balls,
+                    "plays" to over.plays.map{ball->mapOf("ball" to ball.ball,"striker" to names[ball.strikerId],
+                        "bowler" to names[ball.bowlerId],"type" to ball.type.name,"runKind" to ball.runKind.name,
+                        "runsAdded" to ball.runsAdded,"boundary" to ball.boundary,"dismissal" to ball.dismissal?.name,
+                        "out" to names[ball.dismissed],"fielder" to names[ball.fielderId],"score" to ball.score,"wickets" to ball.wickets)},
                     "bowler" to names[over.bowlerId],"runs" to over.runs,"wickets" to over.wickets,
                     "total" to "${over.cumulativeRuns}/${over.cumulativeWickets}")},
                 "wickets" to line.fallOfWickets.map{w->mapOf("name" to names[w.batterId],"how" to w.dismissal.name,

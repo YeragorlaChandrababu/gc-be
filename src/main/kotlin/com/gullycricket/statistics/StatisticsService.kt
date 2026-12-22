@@ -16,7 +16,8 @@ data class PlayerStats(val playerId:UUID,val name:String,val matches:Long,val ba
  val runs:Long,val ballsFaced:Long,val outs:Long,val notOuts:Long,val highest:Int,val fifties:Long,val hundreds:Long,
  val fours:Long,val sixes:Long,val battingAverage:BigDecimal?,val strikeRate:BigDecimal?,
  val bowlingInnings:Long,val legalBalls:Long,val runsConceded:Long,val wickets:Long,val wides:Long,val noBalls:Long,
- val bowlingAverage:BigDecimal?,val economy:BigDecimal?,val bowlingStrikeRate:BigDecimal?)
+ val bowlingAverage:BigDecimal?,val economy:BigDecimal?,val bowlingStrikeRate:BigDecimal?,val runsRank:Long?=null,val wicketsRank:Long?=null,
+ val photoVersion:String?=null,val playingRole:String?=null,val battingStyle:String?=null,val bowlingStyle:String?=null)
 data class TeamStats(val teamId:UUID,val name:String,val played:Long,val won:Long,val lost:Long,val tied:Long,val winPercentage:BigDecimal?)
 
 @Service
@@ -74,7 +75,17 @@ class StatisticsService(private val db:JdbcTemplate) {
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun player(org:UUID,id:UUID,p:SessionPrincipal,format:String?,tournament:UUID?):PlayerStats {
         member(org,p);scope(org,tournament,format,1,0)
-        return db.query(aggregate+" AND p.id=?",{rs,_->row(rs)},org,tournament,tournament,format,format,id,id,org,id).firstOrNull()?:missing()
+        val query="""WITH totals AS ($aggregate), ranked AS (
+            SELECT totals.*, CASE WHEN runs>0 AND matches>0 THEN rank() OVER (ORDER BY runs DESC) END AS runs_rank,
+                CASE WHEN wickets>0 AND matches>0 THEN rank() OVER (ORDER BY wickets DESC) END AS wickets_rank
+            FROM totals)
+            SELECT ranked.*,p.playing_role,p.batting_style,p.bowling_style,ph.updated_at AS photo_version
+            FROM ranked JOIN players p ON p.id=ranked.id LEFT JOIN resource_photos ph ON ph.player_id=ranked.id
+            WHERE ranked.id=?"""
+        return db.query(query,{rs,_->row(rs).copy(runsRank=rs.getLong("runs_rank").takeIf{it>0},
+            wicketsRank=rs.getLong("wickets_rank").takeIf{it>0},photoVersion=rs.getTimestamp("photo_version")?.toInstant()?.toString(),
+            playingRole=rs.getString("playing_role"),battingStyle=rs.getString("batting_style"),bowlingStyle=rs.getString("bowling_style"))},
+            org,tournament,tournament,format,format,null,null,org,id).firstOrNull()?:missing()
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun leaders(org:UUID,p:SessionPrincipal,metric:StatMetric,format:String?,tournament:UUID?,limit:Int,offset:Int):List<PlayerStats> {
