@@ -30,6 +30,7 @@ class MatchSetupIntegrationTest {
     @Autowired lateinit var db:JdbcTemplate
     @Autowired lateinit var auth:AuthService
     @Autowired lateinit var cricket:CricketService
+    @Autowired lateinit var changes:ClubSync
     @Autowired lateinit var matches:MatchService
     @Autowired lateinit var scoring:ScoringService
     @Autowired lateinit var sync:SyncService
@@ -79,9 +80,20 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.CONFLICT){matches.ready(org,id,owner)}
         denied(HttpStatus.CONFLICT){matches.toss(org,id,owner,TossInput(home,TossDecision.BAT))}
         denied(HttpStatus.BAD_REQUEST){matches.lineup(org,id,home,coach,LineupInput(listOf(h[0],h[0]),emptyList(),h[0]))}
-        matches.lineup(org,id,home,coach,LineupInput(h.take(2),listOf(h[2]),h[0],h[1]))
+        val mapper=com.fasterxml.jackson.databind.ObjectMapper()
+        val lineup=ClubChange(UUID.randomUUID(),"lineup",mapper.valueToTree(LineupInput(h.take(2),listOf(h[2]),h[0],h[1])),id,home,mapper.createArrayNode())
+        denied(HttpStatus.FORBIDDEN){changes.applyChange(org,coach,lineup.copy(team=away))}
+        changes.applyChange(org,coach,lineup)
+        val revision=matches.details(org,id,owner)["revision"]
+        changes.applyChange(org,coach,lineup)
+        assertEquals(revision,matches.details(org,id,owner)["revision"])
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,coach,lineup.copy(commandId=UUID.randomUUID()))}
+        val prior=mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(matches.lineups(org,id,coach))
+        val change=lineup.copy(commandId=UUID.randomUUID(),before=prior,body=mapper.valueToTree(LineupInput(h.take(2),listOf(h[2]),h[1],h[0])))
         denied(HttpStatus.FORBIDDEN){matches.lineup(org,id,away,coach,LineupInput(a.take(2),emptyList(),a[0]))}
         matches.lineup(org,id,away,owner,LineupInput(a.take(2),listOf(a[2]),a[0]))
+        changes.applyChange(org,coach,change)
+        assertEquals(h[1],matches.lineups(org,id,coach).single{it["team_id"]==home && it["captain"]==true}["player_id"])
         denied(HttpStatus.CONFLICT){matches.ready(org,id,owner)}
         matches.assignOfficial(org,id,owner,OfficialInput(owner.userId,OfficialRole.SCORER))
         matches.assignOfficial(org,id,owner,OfficialInput(coach.userId,OfficialRole.UMPIRE))

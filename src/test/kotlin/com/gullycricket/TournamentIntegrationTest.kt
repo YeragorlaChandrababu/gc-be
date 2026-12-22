@@ -35,6 +35,7 @@ class TournamentIntegrationTest {
     @Autowired lateinit var auth:AuthService
     @Autowired lateinit var cricket:CricketService
     @Autowired lateinit var matches:MatchService
+    @Autowired lateinit var changes:ClubSync
     @Autowired lateinit var tournaments:TournamentService
     @Autowired lateinit var scoring:ScoringService
     @Autowired lateinit var sync:SyncService
@@ -94,7 +95,8 @@ class TournamentIntegrationTest {
         val t=tournaments.create(org,owner,TournamentInput("League",format=MatchFormat.SHORT_PITCH,overs=1,teamSize=2,wideRun=false,noBallRun=false,freeHitEnabled=false,oneTip=true,maxBowlerOvers=1,retireAt=25,lastBatter=true,consecutiveOvers=true)).id
         denied(HttpStatus.NOT_FOUND){tournaments.detail(org,t,outsider)}
         denied(HttpStatus.FORBIDDEN){tournaments.register(org,t,scorer,EntryInput(a.id,a.squad,1))}
-        tournaments.register(org,t,owner,EntryInput(a.id,a.squad,1))
+        val request=ClubChange(UUID.randomUUID(),"entry",com.fasterxml.jackson.databind.ObjectMapper().valueToTree(EntryInput(a.id,a.squad,1)),t)
+        repeat(2){changes.applyChange(org,owner,request)}
         tournaments.register(org,t,owner,EntryInput(b.id,b.squad,2))
         denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
         tournaments.review(org,t,a.id,owner,EntryReview(true));tournaments.review(org,t,b.id,owner,EntryReview(true))

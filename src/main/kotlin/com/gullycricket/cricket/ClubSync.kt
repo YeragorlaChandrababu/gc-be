@@ -35,7 +35,11 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
     @PostMapping("/api/v1/organizations/{org}/changes")
     fun applyChange(@PathVariable org:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestBody c:ClubChange):Created {
         if(db.queryForList("SELECT id FROM organizations WHERE id=? FOR UPDATE",org).isEmpty())invalid()
-        if(db.queryForList("SELECT 1 FROM organization_memberships WHERE organization_id=? AND user_id=? AND role IN ('ADMIN','OWNER')",org,p.userId).isEmpty())
+        val role=db.queryForList("SELECT role FROM organization_memberships WHERE organization_id=? AND user_id=?",org,p.userId)
+            .singleOrNull()?.get("role")?:throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        // Team managers, coaches and claimants must pass the same domain checks as online callers.
+        val scoped=c.kind in setOf("lineup","claim","withdraw","entry")
+        if(!scoped && role !in setOf("ADMIN","OWNER"))
             throw ResponseStatusException(HttpStatus.FORBIDDEN)
         val hash=java.security.MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(c))
         db.queryForList("SELECT fingerprint,result_id FROM club_change_receipts WHERE organization_id=? AND user_id=? AND command_id=?",org,p.userId,c.commandId).singleOrNull()?.let{
@@ -43,7 +47,7 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             return Created(it["result_id"] as UUID)
         }
         val id=c.target
-        if(id!=null){
+        if(id!=null && !scoped){
             val fields=when(c.kind){
                 "players"->"display_name,batting_style,bowling_style,playing_role"
                 "teams"->"name,description"
@@ -55,6 +59,31 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             if(actual.any{(key,value)->prior[key]?.asText()!=value.toString()})conflict()
         }
         val result=when(c.kind){
+            "claim"->cricket.claim(org,id?:invalid(),p)
+            "withdraw"->{
+                val request=id?:invalid()
+                cricket.withdraw(org,request,p)
+                Created(request)
+            }
+            "entry"->{
+                val tournament=id?:invalid()
+                tournaments.register(org,tournament,p,decode(c.body,com.gullycricket.tournament.EntryInput::class.java))
+                Created(tournament)
+            }
+            "lineup"->{
+                val match=id?:invalid()
+                val team=c.team?:invalid()
+                val prior=c.before?.takeIf{it.isArray && it.size()<=31}?:invalid()
+                val actual=matches.lineups(org,match,p).filter{it["team_id"]==team}
+                val previous=prior.map{row->
+                    listOf(row.path("player_id").asText(),row.path("selection").asText(),
+                        row.path("captain").asText(),row.path("vice_captain").asText())
+                }
+                val current=actual.map{row->listOf("player_id","selection","captain","vice_captain").map{row[it].toString()}}
+                if(previous.sortedBy{it.first()}!=current.sortedBy{it.first()})conflict()
+                matches.lineup(org,match,team,p,decode(c.body,LineupInput::class.java))
+                Created(match)
+            }
             "players"->decode(c.body,PlayerInput::class.java).let{if(id==null)cricket.createPlayer(org,p,it) else {cricket.updatePlayer(org,id,p,it);Created(id)}}
             "teams"->decode(c.body,TeamInput::class.java).let{if(id==null)cricket.createTeam(org,p,it) else {cricket.updateTeam(org,id,p,it);Created(id)}}
             "venues"->decode(c.body,VenueInput::class.java).let{if(id==null)cricket.createVenue(org,p,it) else {cricket.updateVenue(org,id,p,it);Created(id)}}

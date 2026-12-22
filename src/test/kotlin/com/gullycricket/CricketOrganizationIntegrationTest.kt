@@ -184,6 +184,24 @@ class CricketOrganizationIntegrationTest {
         assertEquals("East",cricket.teams(org,p,50,0).single()["name"])
     }
 
+    @Test fun offlineClaimIsBoundToTheMemberAndCannotReopenAfterWithdrawal(){
+        val owner=account()
+        val member=account()
+        val org=organization(owner)
+        join(org,owner,member)
+        val player=cricket.createPlayer(org,owner,PlayerInput("Local batter")).id
+        val empty=com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+        val request=ClubChange(UUID.randomUUID(),"claim",empty,player)
+        denied(HttpStatus.FORBIDDEN){changes.applyChange(org,account(),request)}
+        denied(HttpStatus.FORBIDDEN){changes.applyChange(org,member,request.copy(kind="teams"))}
+        val claim=changes.applyChange(org,member,request)
+        val cancel=ClubChange(UUID.randomUUID(),"withdraw",empty,claim.id)
+        denied(HttpStatus.CONFLICT){changes.applyChange(org,owner,cancel)}
+        repeat(2){assertEquals(claim,changes.applyChange(org,member,cancel))}
+        assertEquals(claim,changes.applyChange(org,member,request))
+        assertEquals("CANCELLED",cricket.claims(org,member,50,0).single()["status"])
+    }
+
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
         auth.register(name,"$name@example.test","Test Player","test-passphrase-12345")

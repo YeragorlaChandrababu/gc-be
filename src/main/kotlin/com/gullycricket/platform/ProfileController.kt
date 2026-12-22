@@ -22,7 +22,7 @@ data class PasswordChange(@field:Size(min=1,max=128) val currentPassword:String,
  @field:Size(min=12,max=128) val newPassword:String)
 data class AccountProfile(val id:UUID,val username:String,val email:String,val displayName:String,val bio:String,val theme:ThemePreference,val version:Long,val hasPhoto:Boolean=false,val directPhotoUpload:Boolean=true,val venuePhotoApi:Boolean=true,
     @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    val portrait:ByteArray?=null,val termsRevision:Int=0,val clubChanges:Boolean=true)
+    val portrait:ByteArray?=null,val termsRevision:Int=0,val clubChanges:Boolean=true,val clubChangeVersion:Int=2)
 @Service
 class ProfileService(private val db:JdbcTemplate) {
     fun get(p:SessionPrincipal,includePhoto:Boolean=false):AccountProfile =

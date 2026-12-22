@@ -87,3 +87,9 @@ See [operator procedures](docs/ACCOUNT_LIFECYCLE.md).
 - [x] Registration records community acceptance. Profile returns accepted version and change endpoint availability.
 - [x] Public full scorecards offer anonymized breakdowns, C/VC roles, over tokens, partnerships and wickets.
 - [ ] Keep scoring authorization, approvals, roster removals and security changes online. Test deployment against existing installations.
+
+## Batch 27 · Offline lineup and claim commands
+
+- [x] Recheck eligibility and roles on replay. Compare the selected team's players, substitutes and captaincy before replacing its lineup.
+- [x] Deduplicate claim submissions, withdrawals and tournament registrations through existing receipts. Keep approvals online.
+- [ ] Field-test simultaneous organizer changes on two devices.
