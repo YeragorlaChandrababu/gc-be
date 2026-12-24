@@ -228,6 +228,24 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.FORBIDDEN){sync.visibility(org,id,scorer,VisibilityRequest(true,receipt.acceptedRevision+1,true))}
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision+1,true))
         val named=publicScores.scorecard(id,true)
+        val feed=PublicScoreFeed(db,publicScores,com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules())
+        val sent=mutableListOf<String>()
+        var closed=false
+        val socketType=org.springframework.web.socket.WebSocketSession::class.java
+        val spectator=java.lang.reflect.Proxy.newProxyInstance(socketType.classLoader,arrayOf(socketType)){_,method,args->
+            when(method.name){
+                "getId"->"spectator"
+                "getUri"->java.net.URI.create("ws://localhost/ws/public/matches/$id")
+                "isOpen"->!closed
+                "sendMessage"->{sent.add((args!![0] as org.springframework.web.socket.TextMessage).payload);null}
+                "close"->{closed=true;null}
+                else->null
+            }
+        } as org.springframework.web.socket.WebSocketSession
+        feed.afterConnectionEstablished(spectator)
+        feed.tick()
+        feed.tick()
+        assertEquals(listOf("""{"revision":${named.match.revision}}"""),sent)
         assertTrue(named.match.publicPlayerNames)
         assertTrue(named.innings.first().batting.keys.any{it.startsWith("Player 1 (C)")})
         assertTrue(named.innings.first().bowling.keys.any{it.startsWith("Player 1 (C)")})
@@ -244,7 +262,12 @@ class MatchSetupIntegrationTest {
         assertTrue(named.innings[0].batting.keys.containsAll(named.innings[1].bowling.keys))
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision+2,false))
         assertTrue(publicScores.scorecard(id,true).innings.first().batting.keys.all{it.startsWith("Batter ")})
+        feed.tick()
+        assertEquals(2,sent.size)
         sync.visibility(org,id,owner,VisibilityRequest(false,receipt.acceptedRevision+3))
+        feed.tick()
+        assertTrue(closed)
+        assertEquals(2,sent.size)
         denied(HttpStatus.NOT_FOUND){publicScores.scorecard(id)}
         denied(HttpStatus.CONFLICT){scoring.undo(org,id,alternate,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision+4,"Too late"))}
         assertEquals(13,scoring.events(org,id,owner,0,100).size)

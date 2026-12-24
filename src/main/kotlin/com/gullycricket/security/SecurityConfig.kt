@@ -69,6 +69,7 @@ class SecurityConfig {
                     .requestMatchers(HttpMethod.POST,"/api/v1/organizations/*/matches/*/scoring-device","/api/v1/organizations/*/matches/*/events/batch").authenticated()
                     .requestMatchers(HttpMethod.PUT,"/api/v1/organizations/*/matches/*/visibility").authenticated()
                     .requestMatchers(HttpMethod.GET,"/api/v1/public/matches","/api/v1/public/matches/*/scorecard").permitAll()
+                    .requestMatchers(HttpMethod.GET,"/ws/public/live","/ws/public/matches/*").permitAll()
                     .requestMatchers(HttpMethod.GET,"/ws/scores/*/*").authenticated()
                     .requestMatchers(HttpMethod.GET,"/api/v1/organizations/*/tournaments","/api/v1/organizations/*/tournaments/*",
                         "/api/v1/organizations/*/tournaments/*/entries","/api/v1/organizations/*/tournaments/*/fixtures",

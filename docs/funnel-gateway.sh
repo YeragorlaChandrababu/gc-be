@@ -117,6 +117,8 @@ http {
         ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/matches/[a-zA-Z0-9_-]+/visibility$ 1;
         ~^GET:/api/v1/public/matches$ 1;
         ~^GET:/api/v1/public/matches/[a-zA-Z0-9_-]+/scorecard$ 1;
+        ~^GET:/ws/public/live$ 1;
+        ~^GET:/ws/public/matches/[a-fA-F0-9-]+$ 1;
         ~^GET:/ws/scores/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$ 1;
         ~^GET:/api/v1/organizations/[a-zA-Z0-9_-]+/tournaments$ 1;
         ~^GET:/api/v1/organizations/[a-zA-Z0-9_-]+/tournaments/[a-zA-Z0-9_-]+$ 1;
@@ -166,6 +168,8 @@ http {
     }
     map "$uri:$http_upgrade" $upgrade {
         default "";
+        ~*^/ws/public/live:websocket$ websocket;
+        ~*^/ws/public/matches/[a-f0-9-]+:websocket$ websocket;
         ~*^/ws/scores/[^/]+/[^/]+:websocket$ websocket;
     }
     map $upgrade $gc_connection_header {
@@ -273,7 +277,8 @@ if [[ "$mode" == --update ]]; then
         exit 0
     fi
     local_hash=$(sha256sum "$conf" | cut -d' ' -f1)
-    [[ "$local_hash" == 47aa73e8bff2ef556075cda89f681c344b0f4951f8697ac6e6dd237972420ec8 ||
+    [[ "$local_hash" == 29387e653522bfed7018f619f601d9f2aa494119e52d95226067a860131be0ab ||
+       "$local_hash" == 47aa73e8bff2ef556075cda89f681c344b0f4951f8697ac6e6dd237972420ec8 ||
        "$local_hash" == 7c43dd53d4077f5c0afb3ec08ee116321758465dcc821dd472a642eb32b87762 ]] || {
         echo 'Local gateway configuration differs. No files changed.'
         exit 1
