@@ -8,6 +8,8 @@ import com.gullycricket.identity.SessionPrincipal
 import com.gullycricket.identity.Tokens
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.springframework.web.socket.WebSocketSession
+import org.springframework.web.socket.TextMessage
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
@@ -231,17 +233,17 @@ class MatchSetupIntegrationTest {
         val feed=PublicScoreFeed(db,publicScores,com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules())
         val sent=mutableListOf<String>()
         var closed=false
-        val socketType=org.springframework.web.socket.WebSocketSession::class.java
+        val socketType=WebSocketSession::class.java
         val spectator=java.lang.reflect.Proxy.newProxyInstance(socketType.classLoader,arrayOf(socketType)){_,method,args->
             when(method.name){
                 "getId"->"spectator"
                 "getUri"->java.net.URI.create("ws://localhost/ws/public/matches/$id")
                 "isOpen"->!closed
-                "sendMessage"->{sent.add((args!![0] as org.springframework.web.socket.TextMessage).payload);null}
+                "sendMessage"->{sent.add((args!![0] as TextMessage).payload);null}
                 "close"->{closed=true;null}
                 else->null
             }
-        } as org.springframework.web.socket.WebSocketSession
+        } as WebSocketSession
         feed.afterConnectionEstablished(spectator)
         feed.tick()
         feed.tick()
