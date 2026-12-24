@@ -45,6 +45,14 @@ http {
         ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/photo$ 1;
         ~^DELETE:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/photo$ 1;
         ~^POST:/api/v1/users/me/photo/changes$ 1;
+        ~^GET:/api/v1/users/me/privacy$ 1;
+        ~^POST:/api/v1/users/me/blocks$ 1;
+        ~^DELETE:/api/v1/users/me/blocks/[a-zA-Z0-9_-]+$ 1;
+        ~^POST:/api/v1/users/me/reports$ 1;
+        ~^POST:/api/v1/users/me/deletion$ 1;
+        ~^GET:/api/v1/moderation$ 1;
+        ~^GET:/api/v1/moderation/[a-zA-Z0-9_-]+/photo$ 1;
+        ~^POST:/api/v1/moderation/[a-zA-Z0-9_-]+$ 1;
         ~^POST:/api/v1/users/me/terms$ 1;
         ~^POST:/api/v1/auth/register$ 1;
         ~^POST:/api/v1/auth/login$ 1;
@@ -231,6 +239,14 @@ verify_gateway() {
     for method in GET PUT DELETE; do
         probe "$method" "$base/venues/$uuid/photo" 401 || return 1
     done
+    probe GET "/api/v1/users/me/privacy" 401 || return 1
+    probe POST "/api/v1/users/me/blocks" 401 || return 1
+    probe DELETE "/api/v1/users/me/blocks/$uuid" 401 || return 1
+    probe POST "/api/v1/users/me/reports" 401 || return 1
+    probe POST "/api/v1/users/me/deletion" 401 || return 1
+    probe GET "/api/v1/moderation" 401 || return 1
+    probe GET "/api/v1/moderation/$uuid/photo" 401 || return 1
+    probe POST "/api/v1/moderation/$uuid" 401 || return 1
     probe POST /api/v1/users/me/terms 401 || return 1
     probe POST /api/v1/users/me/photo/changes 401 || return 1
 }
@@ -256,7 +272,9 @@ if [[ "$mode" == --update ]]; then
         verify_gateway
         exit 0
     fi
-    [[ "$(sha256sum "$conf" | cut -d' ' -f1)" == 7c43dd53d4077f5c0afb3ec08ee116321758465dcc821dd472a642eb32b87762 ]] || {
+    local_hash=$(sha256sum "$conf" | cut -d' ' -f1)
+    [[ "$local_hash" == 47aa73e8bff2ef556075cda89f681c344b0f4951f8697ac6e6dd237972420ec8 ||
+       "$local_hash" == 7c43dd53d4077f5c0afb3ec08ee116321758465dcc821dd472a642eb32b87762 ]] || {
         echo 'Local gateway configuration differs. No files changed.'
         exit 1
     }
