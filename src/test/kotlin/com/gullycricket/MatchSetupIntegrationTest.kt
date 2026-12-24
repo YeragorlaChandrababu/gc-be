@@ -223,9 +223,30 @@ class MatchSetupIntegrationTest {
         assertEquals(0,publicCard.innings[0].byes)
         assertEquals(0,publicCard.innings[0].legByes)
         assertEquals(3,publicCard.innings[1].target)
-        sync.visibility(org,id,owner,VisibilityRequest(false,receipt.acceptedRevision+1))
+        assertFalse(expanded.match.publicPlayerNames)
+        assertFalse(expanded.breakdown.toString().contains("Player 1"))
+        denied(HttpStatus.FORBIDDEN){sync.visibility(org,id,scorer,VisibilityRequest(true,receipt.acceptedRevision+1,true))}
+        sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision+1,true))
+        val named=publicScores.scorecard(id,true)
+        assertTrue(named.match.publicPlayerNames)
+        assertTrue(named.innings.first().batting.keys.any{it.startsWith("Player 1 (C)")})
+        assertTrue(named.innings.first().bowling.keys.any{it.startsWith("Player 1 (C)")})
+        assertTrue(named.breakdown.toString().contains("striker=Player "))
+        assertTrue(named.breakdown.toString().contains("bowler=Player "))
+        assertFalse(named.breakdown.toString().contains(Regex("[a-f0-9]{8}-[a-f0-9]{4}-")))
+        assertEquals(expanded.innings.map{it.runs},named.innings.map{it.runs})
+        assertEquals(expanded.result,named.result)
+        assertEquals(2,named.innings.first().batting.size)
+        assertEquals(expanded.innings.first().bowling.size,named.innings.first().bowling.size)
+        assertEquals(named.innings.first().batting.keys,publicScores.scorecard(id).innings.first().batting.keys)
+        assertTrue(named.innings[0].batting.keys.intersect(named.innings[1].batting.keys).isEmpty())
+        assertTrue(named.innings[1].batting.keys.containsAll(named.innings[0].bowling.keys))
+        assertTrue(named.innings[0].batting.keys.containsAll(named.innings[1].bowling.keys))
+        sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision+2,false))
+        assertTrue(publicScores.scorecard(id,true).innings.first().batting.keys.all{it.startsWith("Batter ")})
+        sync.visibility(org,id,owner,VisibilityRequest(false,receipt.acceptedRevision+3))
         denied(HttpStatus.NOT_FOUND){publicScores.scorecard(id)}
-        denied(HttpStatus.CONFLICT){scoring.undo(org,id,alternate,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision+2,"Too late"))}
+        denied(HttpStatus.CONFLICT){scoring.undo(org,id,alternate,UndoDelivery(UUID.randomUUID(),receipt.acceptedRevision+4,"Too late"))}
         assertEquals(13,scoring.events(org,id,owner,0,100).size)
         assertEquals(1L,db.queryForObject("SELECT count(*) FROM match_results WHERE match_id=?",Long::class.java,id))
     }

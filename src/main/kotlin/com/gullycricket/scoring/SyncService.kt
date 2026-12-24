@@ -13,7 +13,7 @@ data class DeviceLease(val sessionId:UUID,val generation:Long,val matchRevision:
 data class BatchRequest(val deliveries:List<RecordDelivery>)
 data class EventAck(val eventId:UUID,val acceptedRevision:Long)
 data class BatchReceipt(val acknowledged:List<EventAck>,val scorecard:Scorecard)
-data class VisibilityRequest(val public:Boolean,val expectedRevision:Long)
+data class VisibilityRequest(val public:Boolean,val expectedRevision:Long,val publicPlayerNames:Boolean?=null)
 
 @Service
 class SyncService(private val db:JdbcTemplate,private val scoring:ScoringService) {
@@ -86,8 +86,10 @@ class SyncService(private val db:JdbcTemplate,private val scoring:ScoringService
         val rev=(m["revision"] as Number).toLong()
         if(rev!=b.expectedRevision)conflict()
         val value=if(b.public)"PUBLIC" else "PRIVATE"
-        if(m["visibility"]==value)return
-        db.update("UPDATE matches SET visibility=?,revision=revision+1 WHERE id=?",value,id)
+        val oldNames=m["public_player_names"]==true
+        val names=b.public && (b.publicPlayerNames ?: oldNames)
+        if(m["visibility"]==value && oldNames==names)return
+        db.update("UPDATE matches SET visibility=?,public_player_names=?,revision=revision+1 WHERE id=?",value,names,id)
         db.update("INSERT INTO score_outbox(id,match_id,revision) VALUES (?,?,?)",UUID.randomUUID(),id,rev+1)
         db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,'MATCH',?)",UUID.randomUUID(),p.userId,"MATCH_VISIBILITY_"+value,id)
     }

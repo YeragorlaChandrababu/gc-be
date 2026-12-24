@@ -14,7 +14,7 @@ import java.time.Instant
 data class PublicMatch(val id:UUID,val home:String,val away:String,val venue:String,
     val format:String,val overs:Int,val scheduledStart:Instant,val status:String,val revision:Long,val homeScore:String?=null,val awayScore:String?=null,val result:PublicResult?=null,val tossWinner:String?=null,val tossDecision:String?=null,
     val sixOut:Boolean=false,val wideRun:Boolean=true,val noBallRun:Boolean=true,val freeHitEnabled:Boolean=true,
-    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val maxBowlerOvers:Int=0,val retireAt:Int=0)
+    val lastBatter:Boolean=false,val consecutiveOvers:Boolean=false,val oneTip:Boolean=false,val maxBowlerOvers:Int=0,val retireAt:Int=0,val publicPlayerNames:Boolean=false)
 data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val wickets:Int,val legalBalls:Int,
     val target:Int?,val complete:Boolean,val wides:Int=0,val noBalls:Int=0,val byes:Int=0,val legByes:Int=0,val fours:Int=0,val sixes:Int=0,
     val batting:Map<String,Batting>,val bowling:Map<String,Bowling>,
@@ -23,12 +23,12 @@ data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val
 data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?,val breakdown:List<Map<String,Any>> = emptyList())
 @Service
 class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,private val scoring:ScoringService) {
-    private val projection="SELECT m.id,h.name AS home,a.name AS away,v.name AS venue,m.format,m.six_out,m.wide_run,m.no_ball_run,m.free_hit_enabled,m.last_batter,m.consecutive_overs,m.one_tip,m.max_bowler_overs,m.retire_at,m.overs,m.scheduled_start,m.status,m.revision,CASE WHEN m.toss_winner_id=m.home_team_id THEN h.name WHEN m.toss_winner_id=m.away_team_id THEN a.name END AS toss_winner,m.toss_decision,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score,r.outcome,w.name AS winner,r.margin,r.margin_unit FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id LEFT JOIN match_list_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id"
+    private val projection="SELECT m.id,m.public_player_names,h.name AS home,a.name AS away,v.name AS venue,m.format,m.six_out,m.wide_run,m.no_ball_run,m.free_hit_enabled,m.last_batter,m.consecutive_overs,m.one_tip,m.max_bowler_overs,m.retire_at,m.overs,m.scheduled_start,m.status,m.revision,CASE WHEN m.toss_winner_id=m.home_team_id THEN h.name WHEN m.toss_winner_id=m.away_team_id THEN a.name END AS toss_winner,m.toss_decision,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score,r.outcome,w.name AS winner,r.margin,r.margin_unit FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id LEFT JOIN match_list_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id"
     private fun row(rs:java.sql.ResultSet)=PublicMatch(rs.getObject("id",UUID::class.java),rs.getString("home"),
         rs.getString("away"),rs.getString("venue"),rs.getString("format"),rs.getInt("overs"),rs.getTimestamp("scheduled_start").toInstant(),rs.getString("status"),rs.getLong("revision"),rs.getString("home_score"),rs.getString("away_score"),
         rs.getString("outcome")?.let{PublicResult(it,rs.getString("winner"),rs.getInt("margin"),rs.getString("margin_unit"))},rs.getString("toss_winner"),rs.getString("toss_decision"),
         rs.getBoolean("six_out"),rs.getBoolean("wide_run"),rs.getBoolean("no_ball_run"),rs.getBoolean("free_hit_enabled"),
-        rs.getBoolean("last_batter"),rs.getBoolean("consecutive_overs"),rs.getBoolean("one_tip"),rs.getInt("max_bowler_overs"),rs.getInt("retire_at"))
+        rs.getBoolean("last_batter"),rs.getBoolean("consecutive_overs"),rs.getBoolean("one_tip"),rs.getInt("max_bowler_overs"),rs.getInt("retire_at"),rs.getBoolean("public_player_names"))
     @Transactional(readOnly=true)
     fun list(limit:Int,offset:Int,status:String?):List<PublicMatch> {
         if(limit !in 1..100 || offset !in 0..100000 || (status!=null && status !in setOf("LIVE","UPCOMING","RESULTS"))) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
@@ -47,11 +47,35 @@ class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,pri
         val labels=mutableMapOf<Int,Map<UUID,String>>()
         val roles=if(!full)emptyMap() else db.query("SELECT player_id,captain,vice_captain FROM match_lineups WHERE match_id=? AND (captain OR vice_captain)",
             {rs,_->rs.getObject(1,UUID::class.java) to if(rs.getBoolean(2))" (C)" else " (VC)"},id).toMap()
+        // Publishing identities requires a separate, explicit match-level permission.
+        // Only match participants' cricket display names are eligible, never account details.
+        val publishedLabels=if(!m.publicPlayerNames) emptyMap() else {
+            val players=db.query("""SELECT l.player_id,p.display_name,l.captain,l.vice_captain
+                FROM match_lineups l JOIN players p ON p.id=l.player_id AND p.organization_id=l.organization_id
+                WHERE l.match_id=? AND l.selection='PLAYING' ORDER BY l.player_id""",
+                {rs,_->val role=if(rs.getBoolean(3))" (C)" else if(rs.getBoolean(4))" (VC)" else ""
+                    rs.getObject(1,UUID::class.java) to (rs.getString(2).trim().ifEmpty{"Player"}+role)},id)
+            val used=mutableSetOf<String>()
+            players.associate{(key,name)->
+                var label=name
+                var suffix=2
+                while(!used.add(label)){label="$name ($suffix)";suffix++}
+                key to label
+            }
+        }
         val innings=db.query("SELECT i.state::text,t.name FROM match_innings i JOIN teams t ON t.id=CAST(i.state->>'battingTeam' AS uuid) WHERE i.match_id=? ORDER BY i.number",
             {rs,_->val s=json.readValue(rs.getString(1),InningsState::class.java)
                 // Per-innings labels only. Never serialize internal player identifiers or rosters.
-                val bat=s.battingPlayers.mapIndexed{i,key->key to ("Batter ${i+1}"+roles[key].orEmpty())}.toMap()
-                val bowl=s.bowlingPlayers.mapIndexed{i,key->key to ("Bowler ${i+1}"+roles[key].orEmpty())}.toMap()
+                val used=publishedLabels.values.toMutableSet()
+                fun label(key:UUID,fallback:String):String {
+                    publishedLabels[key]?.let{return it}
+                    var candidate=fallback+roles[key].orEmpty()
+                    var suffix=2
+                    while(!used.add(candidate)){candidate="$fallback ($suffix)"+roles[key].orEmpty();suffix++}
+                    return candidate
+                }
+                val bat=s.battingPlayers.mapIndexed{i,key->key to label(key,"Batter ${i+1}")}.toMap()
+                val bowl=s.bowlingPlayers.mapIndexed{i,key->key to label(key,"Bowler ${i+1}")}.toMap()
                 labels[s.number]=bat+bowl
                 PublicInnings(s.number,rs.getString(2),s.runs,s.wickets,s.legalBalls,s.target,s.complete,s.wides,s.noBalls,s.byes,s.legByes,s.batting.values.sumOf{it.fours},s.batting.values.sumOf{it.sixes},
                     s.batting.mapKeys{bat.getValue(it.key)},s.bowling.mapKeys{bowl.getValue(it.key)},
