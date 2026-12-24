@@ -9,17 +9,11 @@ dir=/etc/gc-deploy
 conf="$dir/gc-public-nginx.conf"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-sudo -v
-sudo docker info >/dev/null
-if sudo docker container inspect "$name" >/dev/null 2>&1; then
-  echo "Gateway already exists. Leaving it unchanged."
-  exit 1
-fi
-if [[ -n $(ss -lntH 'sport = :18084') ]]; then
-  echo "Port 18084 is occupied. Nothing changed."
-  exit 1
-fi
-curl --noproxy '*' -fsS --max-time 8 'http://127.0.0.1:8080/api/v1/public/matches?limit=1' >/dev/null
+mode=${1:-install}
+case "$mode" in
+    install|--update|--check|--print-config) ;;
+    *) echo "Usage: bash $0 [--update|--check|--print-config]" >&2; exit 2 ;;
+esac
 cat > "$tmp" <<'NGINX'
 worker_processes 1;
 pid /tmp/nginx.pid;
@@ -36,6 +30,22 @@ http {
     # Exact verbs and paths from SecurityConfig. Backend still checks all permissions.
     map "$request_method:$uri" $allowed {
         default 0;
+        ~^POST:/api/v1/organizations/[a-zA-Z0-9_-]+/directory-edits$ 1;
+        ~^POST:/api/v1/organizations/[a-zA-Z0-9_-]+/changes$ 1;
+        ~^DELETE:/api/v1/organizations/[a-zA-Z0-9_-]+/player-claims/[a-zA-Z0-9_-]+$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/teams/[a-zA-Z0-9_-]+/roster/[a-zA-Z0-9_-]+$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/teams/[a-zA-Z0-9_-]+/squads/[a-zA-Z0-9_-]+$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/players/[a-zA-Z0-9_-]+$ 1;
+        ~^POST:/api/v1/organizations/[a-zA-Z0-9_-]+/players/[a-zA-Z0-9_-]+/edit$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/teams/[a-zA-Z0-9_-]+$ 1;
+        ~^POST:/api/v1/organizations/[a-zA-Z0-9_-]+/teams/[a-zA-Z0-9_-]+/edit$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+$ 1;
+        ~^POST:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/edit$ 1;
+        ~^GET:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/photo$ 1;
+        ~^PUT:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/photo$ 1;
+        ~^DELETE:/api/v1/organizations/[a-zA-Z0-9_-]+/venues/[a-zA-Z0-9_-]+/photo$ 1;
+        ~^POST:/api/v1/users/me/photo/changes$ 1;
+        ~^POST:/api/v1/users/me/terms$ 1;
         ~^POST:/api/v1/auth/register$ 1;
         ~^POST:/api/v1/auth/login$ 1;
         ~^POST:/api/v1/auth/refresh$ 1;
@@ -188,6 +198,106 @@ http {
     }
 }
 NGINX
+if [[ "$mode" == --print-config ]]; then
+    cat "$tmp"
+    exit 0
+fi
+
+# A 401 confirms that the request reached Spring Security without a session.
+# Never send credentials, real IDs or data during the smoke test.
+probe() {
+    local code
+    code=$(curl --noproxy '*' -sS --max-time 8 -o /dev/null -w '%{http_code}' \
+        -X "$1" "$target$2") || return 1
+    echo "$1 $2 HTTP $code (expected $3)"
+    [[ "$code" == "$3" ]]
+}
+verify_gateway() {
+    local uuid=00000000-0000-0000-0000-000000000000
+    local method base="/api/v1/organizations/$uuid" resource
+    probe GET '/api/v1/public/matches?limit=1' 200 || return 1
+    probe GET /actuator/health 404 || return 1
+    probe GET /api/v1/admin 404 || return 1
+    probe GET "$base/directory-edits" 404 || return 1
+    probe POST "$base/directory-edits" 401 || return 1
+    probe POST "$base/changes" 401 || return 1
+    for resource in players teams venues; do
+        probe PUT "$base/$resource/$uuid" 401 || return 1
+        probe POST "$base/$resource/$uuid/edit" 401 || return 1
+    done
+    probe PUT "$base/teams/$uuid/roster/$uuid" 401 || return 1
+    probe PUT "$base/teams/$uuid/squads/$uuid" 401 || return 1
+    probe DELETE "$base/player-claims/$uuid" 401 || return 1
+    for method in GET PUT DELETE; do
+        probe "$method" "$base/venues/$uuid/photo" 401 || return 1
+    done
+    probe POST /api/v1/users/me/terms 401 || return 1
+    probe POST /api/v1/users/me/photo/changes 401 || return 1
+}
+if [[ "$mode" == --check ]]; then
+    verify_gateway
+    exit 0
+fi
+
+if [[ "$mode" == --update ]]; then
+    if (( EUID != 0 )); then
+        echo 'Run sudo bash <script> --update from a reviewed local file.' >&2
+        exit 1
+    fi
+    exec 9>/run/lock/gc-auto-deploy.lock
+    flock -n 9 || { echo 'Deployment busy. Retry shortly.'; exit 1; }
+    # Verify the original single-file mount before writing anything.
+    test -f "$conf" && test ! -L "$conf" || exit 1
+    mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/nginx/nginx.conf"}}{{.Source}}:{{.RW}}{{end}}{{end}}' "$name")
+    [[ "$mount" == "$conf:false" ]] || { echo 'Unexpected config mount'; exit 1; }
+    docker exec "$name" cat /etc/nginx/nginx.conf | cmp - "$conf"
+    if cmp -s "$conf" "$tmp"; then
+        echo 'Configuration already installed. Checking active routes.'
+        verify_gateway
+        exit 0
+    fi
+    [[ "$(sha256sum "$conf" | cut -d' ' -f1)" == 7c43dd53d4077f5c0afb3ec08ee116321758465dcc821dd472a642eb32b87762 ]] || {
+        echo 'Local gateway configuration differs. No files changed.'
+        exit 1
+    }
+    image=$(docker inspect -f '{{.Image}}' "$name")
+    chmod 0644 "$tmp"
+    docker run --rm --network none --read-only --user 101:101 --cap-drop ALL \
+        --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=96m,mode=1777 \
+        --mount "type=bind,source=$tmp,target=/etc/nginx/nginx.conf,readonly" \
+        --entrypoint nginx "$image" -t
+    backup=$(mktemp "$conf.before-XXXXXXXX")
+    cp -p "$conf" "$backup"
+    echo "Backup: $backup"
+    restore() {
+        echo "Gateway check failed, restoring $backup" >&2
+        cat "$backup" > "$conf" && docker exec "$name" nginx -t && docker kill -s HUP "$name" || echo "Manual restore required: $backup" >&2
+    }
+    trap 'restore; rm -f "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    # Preserve the inode used by the read-only bind mount.
+    cat "$tmp" > "$conf"
+    docker exec "$name" nginx -t
+    docker kill -s HUP "$name"
+    sleep 2
+    verify_gateway
+    trap - HUP INT TERM
+    trap 'rm -f "$tmp"' EXIT
+    echo 'Gateway updated and checked.'
+    exit 0
+fi
+
+sudo -v
+sudo docker info >/dev/null
+if sudo docker container inspect "$name" >/dev/null 2>&1; then
+  echo "Gateway already exists. Leaving it unchanged."
+  exit 1
+fi
+if [[ -n $(ss -lntH 'sport = :18084') ]]; then
+  echo "Port 18084 is occupied. Nothing changed."
+  exit 1
+fi
+curl --noproxy '*' -fsS --max-time 8 'http://127.0.0.1:8080/api/v1/public/matches?limit=1' >/dev/null
 sudo docker pull "$image"
 id=$(sudo docker image inspect --format '{{.Id}}' "$image")
 sudo install -m 0644 "$tmp" "$conf"
@@ -204,7 +314,7 @@ check() {
     [[ "$code" == "$2" ]]
 }
 sleep 2
-if check '/api/v1/public/matches?limit=1' 200 &&
+if verify_gateway && check '/api/v1/public/matches?limit=1' 200 &&
    check '/actuator/health' 404 &&
    check '/api/v1/users/me' 401 &&
    check '/api/v1/admin' 404; then
