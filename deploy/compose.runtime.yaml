@@ -1,0 +1,13 @@
+services:
+  api:
+    mem_limit: 1280m
+    cpus: 2.5
+    environment:
+      DB_USER: gc_application
+      DB_PASSWORD: ${GC_RUNTIME_PASSWORD:?Set a separate runtime password}
+      SPRING_FLYWAY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx768m"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "8"
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "5000"
+      SERVER_TOMCAT_THREADS_MAX: "50"

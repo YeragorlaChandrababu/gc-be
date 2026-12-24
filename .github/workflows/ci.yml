@@ -48,6 +48,19 @@ jobs:
             sleep 2
           done
           test "$ready" = 1
+          # Disposable CI credentials only. Start from a migrated database.
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U gullycricket -d gullycricket < deploy/runtime-role.sql
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U gullycricket -d gullycricket -c "ALTER ROLE gc_application LOGIN PASSWORD 'ci-runtime-disposable'"
+          export GC_RUNTIME_PASSWORD=ci-runtime-disposable
+          export COMPOSE_FILE="$COMPOSE_FILE:deploy/compose.runtime.yaml"
+          docker compose up -d --no-deps --no-build --force-recreate api
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8080/actuator/health; then break; fi
+            sleep 2
+          done
+          curl -fsS 'http://127.0.0.1:8080/api/v1/public/matches?limit=1'
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U gc_application -d gullycricket -c "BEGIN; SELECT id FROM organizations FOR UPDATE; SELECT * FROM finalized_batting LIMIT 1; ROLLBACK;"
+          test "$(docker compose exec -T db psql -XAt -U gullycricket -d gullycricket -c "SELECT count(*) FROM pg_stat_activity WHERE usename='gc_application'")" -gt 0
           export GC_BACKUP_DIR="$RUNNER_TEMP/gc-backups"
           bash scripts/backup.sh
           bash scripts/verify-latest-backup.sh
