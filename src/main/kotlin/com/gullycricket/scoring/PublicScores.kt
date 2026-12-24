@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
+import com.gullycricket.statistics.figureTotals
 import java.time.Instant
 
 data class PublicMatch(val id:UUID,val home:String,val away:String,val venue:String,
@@ -20,7 +21,8 @@ data class PublicInnings(val number:Int,val battingTeam:String,val runs:Int,val 
     val batting:Map<String,Batting>,val bowling:Map<String,Bowling>,
     val striker:String?,val nonStriker:String?,val currentBowler:String?,val previousBowler:String?)
 data class PublicResult(val outcome:String,val winner:String?,val margin:Int,val marginUnit:String?)
-data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?,val breakdown:List<Map<String,Any>> = emptyList())
+data class PublicScorecard(val match:PublicMatch,val innings:List<PublicInnings>,val result:PublicResult?,val breakdown:List<Map<String,Any>> = emptyList(),
+    val playerStats:Map<String,Map<String,Any>> = emptyMap())
 @Service
 class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,private val scoring:ScoringService) {
     private val projection="SELECT m.id,m.public_player_names,h.name AS home,a.name AS away,v.name AS venue,m.format,m.six_out,m.wide_run,m.no_ball_run,m.free_hit_enabled,m.last_batter,m.consecutive_overs,m.one_tip,m.max_bowler_overs,m.retire_at,m.overs,m.scheduled_start,m.status,m.revision,CASE WHEN m.toss_winner_id=m.home_team_id THEN h.name WHEN m.toss_winner_id=m.away_team_id THEN a.name END AS toss_winner,m.toss_decision,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.home_team_id::text ORDER BY i.number DESC LIMIT 1) AS home_score,(SELECT (i.state->>'runs')||'/'||(i.state->>'wickets')||' ('||((i.state->>'legalBalls')::int/6)||'.'||((i.state->>'legalBalls')::int%6)||')' FROM match_innings i WHERE i.match_id=m.id AND i.state->>'battingTeam'=m.away_team_id::text ORDER BY i.number DESC LIMIT 1) AS away_score,r.outcome,w.name AS winner,r.margin,r.margin_unit FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id JOIN venues v ON v.id=m.venue_id LEFT JOIN match_list_results r ON r.match_id=m.id LEFT JOIN teams w ON w.id=r.winner_team_id"
@@ -101,7 +103,19 @@ class PublicScores(private val db:JdbcTemplate,private val json:ObjectMapper,pri
             val index=report.scorecard?.innings?.indexOfFirst{it.battingTeam==r.winnerTeamId}?:-1
             PublicResult(r.outcome,innings.getOrNull(index)?.battingTeam,r.margin,r.marginUnit)
         }
-        return PublicScorecard(m.copy(result=result),innings,result,sections)
+        // Only include participants already shown in the public figures. Never key a response by UUID.
+        val visible=innings.flatMap{it.batting.keys+it.bowling.keys}.toSet()
+        val stats=if(!full || publishedLabels.isEmpty() || visible.isEmpty())emptyMap() else
+            db.queryForList("""WITH selected AS (
+                SELECT f.match_id,f.player_id FROM finalized_player_matches f
+                JOIN matches past ON past.id=f.match_id AND past.visibility='PUBLIC' AND past.public_player_names
+                JOIN match_lineups here ON here.player_id=f.player_id AND here.organization_id=f.organization_id
+                WHERE here.match_id=? AND here.selection='PLAYING'
+            ) $figureTotals SELECT * FROM totals""",id).mapNotNull{row->
+                val key=publishedLabels[row["player_id"] as UUID]?.takeIf{it in visible} ?: return@mapNotNull null
+                key to row.filterKeys{it in setOf("matches","runs","balls","fours","sixes","wickets","conceded","deliveries")}
+            }.toMap()
+        return PublicScorecard(m.copy(result=result),innings,result,sections,stats)
     }
 }
 @RestController

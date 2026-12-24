@@ -54,12 +54,38 @@ class AwardService(private val db:JdbcTemplate) {
         audit(p,id,"AWARD_REVOKED")
     }
     @Transactional(readOnly=true)
-    fun list(org:UUID,subject:UUID,p:SessionPrincipal,type:AwardType):List<Map<String,Any>> {
+    fun list(org:UUID,subject:UUID,p:SessionPrincipal,type:AwardType,candidates:Boolean=false):List<Map<String,Any>> {
         member(org,p)
         val isMatch=type==AwardType.PLAYER_OF_MATCH
         val table=if(isMatch)"matches" else "tournaments"
         val scope=if(isMatch)"match_id" else "tournament_id"
         if(!exists("SELECT id FROM $table WHERE organization_id=? AND id=?",org,subject))missing()
+        if(candidates){
+            if(member(org,p) !in setOf("OWNER","ADMIN"))forbidden()
+            if(!exists("SELECT id FROM $table WHERE organization_id=? AND id=? AND status='COMPLETED'",org,subject))return emptyList()
+            return db.queryForList("""WITH selected AS (
+                SELECT match_id,player_id FROM finalized_player_matches WHERE organization_id=? AND $scope=?
+            ) $figureTotals
+            SELECT p.id,p.display_name,t.* FROM totals t JOIN players p ON p.id=t.player_id
+            ORDER BY t.runs DESC,t.wickets DESC,p.display_name,p.id""",org,subject)
+        }
         return db.queryForList("SELECT a.id,a.player_id,p.display_name,a.award_type,a.reason,a.awarded_at,a.revoked_at,a.revocation_reason FROM cricket_awards a JOIN players p ON p.id=a.player_id WHERE a.organization_id=? AND a.$scope=? ORDER BY a.awarded_at DESC,a.id",org,subject)
     }
 }
+
+// Aggregate each discipline separately to avoid multiplying figures across innings.
+internal const val figureTotals="""
+, bat AS (
+ SELECT player_id,sum(runs) runs,sum(balls) balls,sum(fours) fours,sum(sixes) sixes
+ FROM finalized_batting JOIN selected USING(match_id,player_id) GROUP BY player_id
+), bowl AS (
+ SELECT player_id,sum(wickets) wickets,sum(runs) conceded,sum(balls) deliveries
+ FROM finalized_bowling JOIN selected USING(match_id,player_id) GROUP BY player_id
+), totals AS (
+ SELECT player_id,matches,coalesce(runs,0) runs,coalesce(balls,0) balls,
+ coalesce(fours,0) fours,coalesce(sixes,0) sixes,coalesce(wickets,0) wickets,
+ coalesce(conceded,0) conceded,coalesce(deliveries,0) deliveries
+ FROM (SELECT player_id,count(*) matches FROM selected GROUP BY player_id) played
+ LEFT JOIN bat USING(player_id) LEFT JOIN bowl USING(player_id)
+)
+"""

@@ -107,7 +107,9 @@ class MatchSetupIntegrationTest {
         assertEquals(6,matches.lineups(org,id,owner).size)
         matches.cancel(org,id,owner,CancelInput("Weather"))
         assertEquals("CANCELLED",matches.details(org,id,owner)["status"])
-        assertNotNull(matches.schedule(org,owner,b).id)
+        denied(HttpStatus.BAD_REQUEST){matches.schedule(org,owner,b.copy(publicPlayerNames=true))}
+        val published=matches.schedule(org,owner,b.copy(publishMatch=true,publicPlayerNames=true)).id
+        assertTrue(publicScores.scorecard(published).match.publicPlayerNames)
     }
     @Test fun scoringJournalRetryUndoAndFinalResult() {
         val owner=account();val scorer=account()
@@ -249,6 +251,10 @@ class MatchSetupIntegrationTest {
         feed.tick()
         assertEquals(listOf("""{"revision":${named.match.revision}}"""),sent)
         assertTrue(named.match.publicPlayerNames)
+        assertTrue(expanded.playerStats.isEmpty())
+        assertTrue(named.playerStats.isNotEmpty())
+        assertTrue(named.playerStats.values.all{it["matches"].toString()=="1" && "player_id" !in it})
+        assertTrue(publicScores.scorecard(id).playerStats.isEmpty())
         assertTrue(named.innings.first().batting.keys.any{it.startsWith("Player 1 (C)")})
         assertTrue(named.innings.first().bowling.keys.any{it.startsWith("Player 1 (C)")})
         assertTrue(named.breakdown.toString().contains("striker=Player "))
@@ -263,6 +269,7 @@ class MatchSetupIntegrationTest {
         assertTrue(named.innings[1].batting.keys.containsAll(named.innings[0].bowling.keys))
         assertTrue(named.innings[0].batting.keys.containsAll(named.innings[1].bowling.keys))
         sync.visibility(org,id,owner,VisibilityRequest(true,receipt.acceptedRevision+2,false))
+        assertTrue(publicScores.scorecard(id,true).playerStats.isEmpty())
         assertTrue(publicScores.scorecard(id,true).innings.first().batting.keys.all{it.startsWith("Batter ")})
         feed.tick()
         assertEquals(2,sent.size)

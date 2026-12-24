@@ -96,6 +96,8 @@ class MatchService(private val db:JdbcTemplate) {
     @Transactional
     fun schedule(org:UUID,p:SessionPrincipal,b:MatchInput):Created {
         admin(org,p)
+        if(b.publicPlayerNames && !b.publishMatch)bad()
+        if(b.publishMatch && member(org,p) !in setOf("OWNER","ADMIN"))forbidden()
         val expected=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM,MatchFormat.SHORT_PITCH->b.overs}
         if(b.maxBowlerOvers !in 0..b.overs || b.retireAt !in 0..999 ||
             (b.maxBowlerOvers>0 && b.maxBowlerOvers*b.teamSize<b.overs) ||
@@ -114,6 +116,10 @@ class MatchService(private val db:JdbcTemplate) {
         val id=UUID.randomUUID()
         db.update("INSERT INTO matches(id,organization_id,home_team_id,away_team_id,venue_id,home_squad_id,away_squad_id,kind,format,overs,team_size,scheduled_start,scheduled_end,created_by,six_out,wide_run,no_ball_run,free_hit_enabled,last_batter,consecutive_overs,one_tip,max_bowler_overs,retire_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             id,org,b.homeTeamId,b.awayTeamId,b.venueId,b.homeSquadId,b.awaySquadId,b.kind.name,b.format.name,b.overs,b.teamSize,Timestamp.from(b.scheduledStart),Timestamp.from(b.scheduledEnd),p.userId,b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled,b.lastBatter,b.consecutiveOvers,b.oneTip,b.maxBowlerOvers,b.retireAt)
+        if(b.publishMatch){
+            db.update("UPDATE matches SET visibility='PUBLIC',public_player_names=? WHERE id=?",b.publicPlayerNames,id)
+            audit(p,"MATCH_VISIBILITY_PUBLIC","MATCH",id)
+        }
         history(id,p,null,"SCHEDULED",null)
         return Created(id)
     }

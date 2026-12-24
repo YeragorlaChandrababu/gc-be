@@ -13,11 +13,11 @@ class AwardController(private val s:AwardService) {
     @PostMapping("/matches/{id}/awards") @ResponseStatus(HttpStatus.CREATED)
     fun match(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:AwardInput)=s.grant(org,id,p,AwardType.PLAYER_OF_MATCH,b)
     @GetMapping("/matches/{id}/awards")
-    fun matchAwards(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=s.list(org,id,p,AwardType.PLAYER_OF_MATCH)
+    fun matchAwards(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="false") candidates:Boolean=false)=s.list(org,id,p,AwardType.PLAYER_OF_MATCH,candidates)
     @PostMapping("/tournaments/{id}/awards") @ResponseStatus(HttpStatus.CREATED)
     fun tournament(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:AwardInput)=s.grant(org,id,p,AwardType.PLAYER_OF_TOURNAMENT,b)
     @GetMapping("/tournaments/{id}/awards")
-    fun tournamentAwards(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal)=s.list(org,id,p,AwardType.PLAYER_OF_TOURNAMENT)
+    fun tournamentAwards(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@RequestParam(defaultValue="false") candidates:Boolean=false)=s.list(org,id,p,AwardType.PLAYER_OF_TOURNAMENT,candidates)
     @PostMapping("/awards/{id}/revoke") @ResponseStatus(HttpStatus.NO_CONTENT)
     fun revoke(@PathVariable org:UUID,@PathVariable id:UUID,@AuthenticationPrincipal p:SessionPrincipal,@Valid @RequestBody b:RevokeAward)=s.revoke(org,id,p,b)
 }
