@@ -105,6 +105,15 @@ class TournamentIntegrationTest {
         val mapper=com.fasterxml.jackson.databind.ObjectMapper()
         fun generation()=ClubChange(UUID.randomUUID(),"generate",mapper.createObjectNode(),t,
             before=mapper.createObjectNode().put("version",tournaments.detail(org,t,owner)["progressVersion"].toString()))
+        val beforeEdit=generation()
+        val change=ClubChange(UUID.randomUUID(),"editEntry",mapper.valueToTree(EntryInput(a.id,a.squad,3)),t,a.id,beforeEdit.before)
+        denied(HttpStatus.FORBIDDEN){changes.applyChange(org,scorer,change)}
+        repeat(2){changes.applyChange(org,owner,change)}
+        val revised=tournaments.entries(org,t,owner).first{it["team_id"]==a.id}
+        assertEquals(3,revised["seed"])
+        assertEquals(2L,revised["active_count"])
+        assertEquals(0L,revised["shared_count"])
+        tournaments.reviseEntry(org,t,a.id,owner,EntryInput(a.id,a.squad,1))
         val stale=generation()
         for(side in listOf(a,b)){
             val review=ClubChange(UUID.randomUUID(),"review",mapper.valueToTree(EntryReview(true)),t,side.id)
@@ -124,6 +133,10 @@ class TournamentIntegrationTest {
         val start=Instant.parse("2027-02-01T10:00:00Z")
         val schedule=FixtureSchedule(venue,start,start.plusSeconds(3600))
         val cancelled=tournaments.schedule(org,t,fixture,owner,schedule).id
+        denied(HttpStatus.CONFLICT){tournaments.reviseEntry(org,t,a.id,owner,null)}
+        val initial=(matches.details(org,cancelled,owner)["revision"] as Number).toLong()
+        matches.reschedule(org,cancelled,owner,initial,schedule.copy(scheduledEnd=start.plusSeconds(7200)))
+        denied(HttpStatus.CONFLICT){matches.reschedule(org,cancelled,owner,initial,schedule)}
         val settings=matches.details(org,cancelled,owner)
         assertEquals(1,settings["max_bowler_overs"])
         assertEquals(25,settings["retire_at"])

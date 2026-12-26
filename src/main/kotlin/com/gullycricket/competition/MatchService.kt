@@ -123,6 +123,23 @@ class MatchService(private val db:JdbcTemplate) {
         history(id,p,null,"SCHEDULED",null)
         return Created(id)
     }
+    @Transactional
+    fun reschedule(org:UUID,id:UUID,p:SessionPrincipal,revision:Long,b:com.gullycricket.tournament.FixtureSchedule){
+        admin(org,p)
+        val row=db.queryForList("SELECT * FROM matches WHERE organization_id=? AND id=? FOR UPDATE",org,id).singleOrNull()?:missing()
+        if(row["status"] !in setOf("SCHEDULED","READY") || (row["revision"] as Number).toLong()!=revision)conflict()
+        if(!b.scheduledEnd.isAfter(b.scheduledStart) || Duration.between(b.scheduledStart,b.scheduledEnd)>Duration.ofDays(1))bad()
+        if(!exists("SELECT id FROM venues WHERE organization_id=? AND id=?",org,b.venueId))missing()
+        val start=Timestamp.from(b.scheduledStart)
+        val end=Timestamp.from(b.scheduledEnd)
+        val home=row["home_team_id"]
+        val away=row["away_team_id"]
+        if(exists("""SELECT id FROM matches WHERE organization_id=? AND id<>? AND status NOT IN ('CANCELLED','ABANDONED')
+            AND scheduled_start<? AND scheduled_end>? AND (venue_id=? OR home_team_id IN (?,?) OR away_team_id IN (?,?))""",
+            org,id,end,start,b.venueId,home,away,home,away))conflict()
+        db.update("UPDATE matches SET venue_id=?,scheduled_start=?,scheduled_end=?,revision=revision+1 WHERE id=?",b.venueId,start,end,id)
+        audit(p,"MATCH_RESCHEDULED","MATCH",id)
+    }
     private fun match(org:UUID,id:UUID):Map<String,Any> =
         db.queryForList("SELECT * FROM matches WHERE organization_id=? AND id=?",org,id).firstOrNull()?:missing()
     fun details(org:UUID,id:UUID,p:SessionPrincipal):Map<String,Any> {

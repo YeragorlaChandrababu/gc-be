@@ -61,7 +61,7 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
         }
         val id=c.target
         val rosterEdit=c.kind=="jersey" || c.kind=="endRoster"
-        val competition=c.kind in setOf("review","schedule","generate","advance","finish")
+        val competition=c.kind in setOf("clubEdit","reschedule","editTournament","editEntry","removeEntry","review","schedule","generate","advance","finish")
         if(id!=null && !scoped && !rosterEdit && !competition){
             val fields=when(c.kind){
                 "players"->"display_name,batting_style,bowling_style,playing_role"
@@ -74,6 +74,29 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
             if(actual.any{(key,value)->prior[key]?.asText()!=value.toString()})conflict()
         }
         val result=when(c.kind){
+            "clubEdit"->{
+                if(id!=org)invalid()
+                val old=db.queryForList("SELECT name,kind,description FROM organizations WHERE id=?",org).single()
+                if(old.any{(k,v)->c.before?.get(k)?.asText()!=v.toString()})conflict()
+                val b=decode(c.body,OrganizationInput::class.java)
+                db.update("UPDATE organizations SET name=?,kind=?,description=? WHERE id=?",b.name.trim(),b.kind.name,b.description.trim(),org)
+                db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,'ORGANIZATION_EDITED','ORGANIZATION',?)",UUID.randomUUID(),p.userId,org)
+                Created(org)
+            }
+            "reschedule"->{
+                val match=id?:invalid()
+                val version=c.before?.get("revision")?.takeIf{it.isIntegralNumber}?.asLong()?:invalid()
+                matches.reschedule(org,match,p,version,decode(c.body,com.gullycricket.tournament.FixtureSchedule::class.java))
+                Created(match)
+            }
+            "editTournament","editEntry","removeEntry"->{
+                val tournament=id?:invalid()
+                if(tournaments.detail(org,tournament,p)["progressVersion"]!=c.before?.get("version")?.asText())conflict()
+                if(c.kind=="editTournament")tournaments.edit(org,tournament,p,decode(c.body,TournamentInput::class.java))
+                else tournaments.reviseEntry(org,tournament,c.team?:invalid(),p,
+                    if(c.kind=="removeEntry")null else decode(c.body,com.gullycricket.tournament.EntryInput::class.java))
+                Created(tournament)
+            }
             "selection"->{
                 val squad=id?:invalid()
                 val team=c.team?:invalid()
