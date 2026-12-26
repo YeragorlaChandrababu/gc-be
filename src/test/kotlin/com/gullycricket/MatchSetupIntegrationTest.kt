@@ -36,6 +36,8 @@ class MatchSetupIntegrationTest {
     @Autowired lateinit var matches:MatchService
     @Autowired lateinit var scoring:ScoringService
     @Autowired lateinit var sync:SyncService
+    @Autowired lateinit var profiles:com.gullycricket.platform.ProfileService
+    @Autowired lateinit var awards:com.gullycricket.statistics.AwardService
     @Autowired lateinit var publicScores:PublicScores
     private fun account():SessionPrincipal {
         val name="u_"+UUID.randomUUID().toString().replace("-","")
@@ -55,6 +57,11 @@ class MatchSetupIntegrationTest {
     }
     @Test fun schedulingLineupsAndToss() {
         val owner=account();val coach=account();val outsider=account()
+        assertEquals(0,profiles.get(owner).matchSharingDefault)
+        profiles.sharing(owner,com.gullycricket.platform.MatchSharingUpdate(2))
+        assertEquals(2,profiles.get(owner).matchSharingDefault)
+        assertEquals(0,profiles.get(outsider).matchSharingDefault)
+        denied(HttpStatus.BAD_REQUEST){profiles.sharing(owner,com.gullycricket.platform.MatchSharingUpdate(3))}
         val org=cricket.createOrganization(owner,OrganizationInput("Club",OrganizationKind.CLUB)).id
         join(org,owner,coach)
         val home=cricket.createTeam(org,owner,TeamInput("Home")).id
@@ -187,6 +194,9 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.FORBIDDEN){scoring.approve(org,id,scorer,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))}
         receipt=scoring.approve(org,id,owner,ApproveResult(UUID.randomUUID(),receipt.acceptedRevision))
         assertTrue(receipt.scorecard.finalized)
+        val eligible=awards.list(org,id,owner,com.gullycricket.statistics.AwardType.PLAYER_OF_MATCH,true)
+        assertEquals(4,eligible.size)
+        assertTrue(eligible.all{it["matches"].toString()=="1" && it["wickets"]!=null})
         val report=scoring.report(org,id,owner,3)
         assertEquals(receipt.scorecard.revision,report.revision)
         val first=report.innings[0]
