@@ -61,7 +61,7 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
         }
         val id=c.target
         val rosterEdit=c.kind=="jersey" || c.kind=="endRoster"
-        val competition=c.kind in setOf("clubEdit","reschedule","editTournament","editEntry","removeEntry","review","schedule","generate","advance","finish")
+        val competition=c.kind in setOf("clubEdit","editMatch","reschedule","editTournament","editEntry","removeEntry","review","schedule","generate","advance","finish")
         if(id!=null && !scoped && !rosterEdit && !competition){
             val fields=when(c.kind){
                 "players"->"display_name,batting_style,bowling_style,playing_role"
@@ -83,10 +83,11 @@ class ClubSync(private val db:JdbcTemplate,private val cricket:CricketService,
                 db.update("INSERT INTO audit_events(id,actor_id,action,resource_type,resource_id) VALUES (?,?,'ORGANIZATION_EDITED','ORGANIZATION',?)",UUID.randomUUID(),p.userId,org)
                 Created(org)
             }
-            "reschedule"->{
+            "editMatch","reschedule"->{
                 val match=id?:invalid()
                 val version=c.before?.get("revision")?.takeIf{it.isIntegralNumber}?.asLong()?:invalid()
-                matches.reschedule(org,match,p,version,decode(c.body,com.gullycricket.tournament.FixtureSchedule::class.java))
+                if(c.kind=="editMatch")matches.editMatch(org,match,p,version,decode(c.body,MatchInput::class.java))
+                else matches.reschedule(org,match,p,version,decode(c.body,com.gullycricket.tournament.FixtureSchedule::class.java))
                 Created(match)
             }
             "editTournament","editEntry","removeEntry"->{

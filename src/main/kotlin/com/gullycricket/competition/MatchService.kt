@@ -93,9 +93,7 @@ class MatchService(private val db:JdbcTemplate) {
         if(!exists("SELECT id FROM squads WHERE organization_id=? AND team_id=? AND id=?",org,team,id)) missing()
         return db.queryForList("SELECT p.id,p.display_name,p.playing_role,(SELECT updated_at FROM resource_photos ph WHERE ph.player_id=p.id) AS photo_version FROM squad_members s JOIN players p ON p.id=s.player_id WHERE s.organization_id=? AND s.squad_id=? ORDER BY p.display_name,p.id",org,id)
     }
-    @Transactional
-    fun schedule(org:UUID,p:SessionPrincipal,b:MatchInput):Created {
-        admin(org,p)
+    private fun validateSchedule(org:UUID,p:SessionPrincipal,b:MatchInput,exclude:UUID?=null) {
         if(b.publicPlayerNames && !b.publishMatch)bad()
         if(b.publishMatch && member(org,p) !in setOf("OWNER","ADMIN"))forbidden()
         val expected=when(b.format){MatchFormat.T5->5;MatchFormat.T10->10;MatchFormat.T20->20;MatchFormat.ODI->50;MatchFormat.CUSTOM,MatchFormat.SHORT_PITCH->b.overs}
@@ -111,8 +109,32 @@ class MatchService(private val db:JdbcTemplate) {
         listOf(b.homeTeamId to b.homeSquadId,b.awayTeamId to b.awaySquadId).forEach{(team,squad)->
             if(squad!=null && !exists("SELECT id FROM squads WHERE organization_id=? AND team_id=? AND id=?",org,team,squad)) missing()
         }
-        if(exists("SELECT id FROM matches WHERE organization_id=? AND status NOT IN ('CANCELLED','ABANDONED') AND scheduled_start<? AND scheduled_end>? AND (venue_id=? OR home_team_id IN (?,?) OR away_team_id IN (?,?))",
-            org,Timestamp.from(b.scheduledEnd),Timestamp.from(b.scheduledStart),b.venueId,b.homeTeamId,b.awayTeamId,b.homeTeamId,b.awayTeamId)) conflict()
+        if(exists("SELECT id FROM matches WHERE organization_id=? AND id IS DISTINCT FROM CAST(? AS uuid) AND status NOT IN ('CANCELLED','ABANDONED') AND scheduled_start<? AND scheduled_end>? AND (venue_id=? OR home_team_id IN (?,?) OR away_team_id IN (?,?))",
+            org,exclude,Timestamp.from(b.scheduledEnd),Timestamp.from(b.scheduledStart),b.venueId,b.homeTeamId,b.awayTeamId,b.homeTeamId,b.awayTeamId)) conflict()
+    }
+    @Transactional
+    fun editMatch(org:UUID,id:UUID,p:SessionPrincipal,revision:Long,b:MatchInput){
+        admin(org,p)
+        val row=db.queryForList("SELECT * FROM matches WHERE organization_id=? AND id=? FOR UPDATE",org,id).singleOrNull()?:missing()
+        scheduled(row)
+        if(row["kind"]=="TOURNAMENT" || (row["revision"] as Number).toLong()!=revision)conflict()
+        validateSchedule(org,p,b,id)
+        if(exists("SELECT player_id FROM match_lineups WHERE match_id=?",id) &&
+            (row["home_team_id"]!=b.homeTeamId || row["away_team_id"]!=b.awayTeamId ||
+            row["home_squad_id"]!=b.homeSquadId || row["away_squad_id"]!=b.awaySquadId ||
+            (row["team_size"] as Number).toInt()!=b.teamSize))conflict()
+        db.update("""UPDATE matches SET home_team_id=?,away_team_id=?,venue_id=?,home_squad_id=?,away_squad_id=?,
+            kind=?,format=?,overs=?,team_size=?,scheduled_start=?,scheduled_end=?,six_out=?,wide_run=?,no_ball_run=?,
+            free_hit_enabled=?,last_batter=?,consecutive_overs=?,one_tip=?,max_bowler_overs=?,retire_at=?,revision=revision+1 WHERE id=?""",
+            b.homeTeamId,b.awayTeamId,b.venueId,b.homeSquadId,b.awaySquadId,b.kind.name,b.format.name,b.overs,b.teamSize,
+            Timestamp.from(b.scheduledStart),Timestamp.from(b.scheduledEnd),b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled,
+            b.lastBatter,b.consecutiveOvers,b.oneTip,b.maxBowlerOvers,b.retireAt,id)
+        audit(p,"MATCH_EDITED","MATCH",id)
+    }
+    @Transactional
+    fun schedule(org:UUID,p:SessionPrincipal,b:MatchInput):Created {
+        admin(org,p)
+        validateSchedule(org,p,b)
         val id=UUID.randomUUID()
         db.update("INSERT INTO matches(id,organization_id,home_team_id,away_team_id,venue_id,home_squad_id,away_squad_id,kind,format,overs,team_size,scheduled_start,scheduled_end,created_by,six_out,wide_run,no_ball_run,free_hit_enabled,last_batter,consecutive_overs,one_tip,max_bowler_overs,retire_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             id,org,b.homeTeamId,b.awayTeamId,b.venueId,b.homeSquadId,b.awaySquadId,b.kind.name,b.format.name,b.overs,b.teamSize,Timestamp.from(b.scheduledStart),Timestamp.from(b.scheduledEnd),p.userId,b.sixOut,b.wideRun,b.noBallRun,b.freeHitEnabled,b.lastBatter,b.consecutiveOvers,b.oneTip,b.maxBowlerOvers,b.retireAt)

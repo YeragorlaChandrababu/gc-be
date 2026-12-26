@@ -131,6 +131,12 @@ class TournamentService(private val db:JdbcTemplate,private val matches:MatchSer
         val current=tournament(org,id)
         validateRules(b)
         if(current["status"]!="REGISTRATION"){
+            if((current["win_points"] as Number).toInt()!=b.winPoints || (current["tie_points"] as Number).toInt()!=b.tiePoints){
+                active(current)
+                if(exists("SELECT id FROM tournament_fixtures WHERE tournament_id=? AND phase='KNOCKOUT'",id))conflict()
+                db.update("UPDATE tournaments SET win_points=?,tie_points=? WHERE id=?",b.winPoints,b.tiePoints,id)
+                audit(p,id,"TOURNAMENT_POINTS_EDITED")
+            }
             db.update("UPDATE tournaments SET name=?,season=? WHERE id=?",b.name.trim(),b.season.trim(),id)
         }else{
             if(exists("SELECT team_id FROM tournament_entries WHERE tournament_id=? AND group_number>?",id,b.groupCount))conflict()

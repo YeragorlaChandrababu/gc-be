@@ -125,6 +125,9 @@ class TournamentIntegrationTest {
         denied(HttpStatus.CONFLICT){tournaments.generate(org,t,owner)}
         matches.replaceSquad(org,a.id,a.squad,owner,SquadPlayers(a.players+listOf(a.reserve)))
         matches.replaceSquad(org,b.id,b.squad,owner,SquadPlayers(b.players+listOf(b.reserve)))
+        tournaments.edit(org,t,owner,TournamentInput("League",winPoints=3))
+        assertEquals(3,tournaments.detail(org,t,owner)["win_points"])
+        tournaments.edit(org,t,owner,TournamentInput("League",winPoints=2))
         val f=tournaments.fixtures(org,t,owner,50,0).single()
         val initialProgress=tournaments.detail(org,t,owner)["fixtureProgress"] as Map<*,*>
         assertEquals(1L,initialProgress["total"])
@@ -137,6 +140,8 @@ class TournamentIntegrationTest {
         val initial=(matches.details(org,cancelled,owner)["revision"] as Number).toLong()
         matches.reschedule(org,cancelled,owner,initial,schedule.copy(scheduledEnd=start.plusSeconds(7200)))
         denied(HttpStatus.CONFLICT){matches.reschedule(org,cancelled,owner,initial,schedule)}
+        denied(HttpStatus.CONFLICT){matches.editMatch(org,cancelled,owner,initial+1,
+            MatchInput(a.id,b.id,venue,scheduledStart=start,scheduledEnd=start.plusSeconds(3600)))}
         val settings=matches.details(org,cancelled,owner)
         assertEquals(1,settings["max_bowler_overs"])
         assertEquals(25,settings["retire_at"])

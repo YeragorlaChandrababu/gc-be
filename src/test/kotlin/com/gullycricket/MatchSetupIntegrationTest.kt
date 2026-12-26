@@ -117,6 +117,12 @@ class MatchSetupIntegrationTest {
         denied(HttpStatus.BAD_REQUEST){matches.schedule(org,owner,b.copy(publicPlayerNames=true))}
         val published=matches.schedule(org,owner,b.copy(publishMatch=true,publicPlayerNames=true)).id
         assertTrue(publicScores.scorecard(published).match.publicPlayerNames)
+        val previous=(matches.details(org,published,owner)["revision"] as Number).toLong()
+        val longer=b.copy(format=MatchFormat.CUSTOM,overs=7)
+        matches.editMatch(org,published,owner,previous,longer)
+        assertEquals(7,matches.details(org,published,owner)["overs"])
+        assertTrue(publicScores.scorecard(published).match.publicPlayerNames)
+        denied(HttpStatus.CONFLICT){matches.editMatch(org,published,owner,previous,b)}
     }
     @Test fun scoringJournalRetryUndoAndFinalResult() {
         val owner=account();val scorer=account()
